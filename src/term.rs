@@ -1,0 +1,447 @@
+//! Programs in pseudo-terminals: spawning, the vt100 screen, and turning
+//! key presses and mouse events back into the bytes a terminal would send.
+
+use std::{
+    io::{Read, Write},
+    num::NonZeroU16,
+    sync::{mpsc, Arc, Mutex},
+    thread,
+    time::Instant,
+};
+
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use ratatui::{
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
+    layout::{Position, Rect},
+};
+
+use crate::apps::AppEntry;
+
+// --------------------------------------------- DEC line-drawing filter ----
+
+/// vt100 ignores character-set switching, so ncurses/slang apps that draw
+/// boxes with the DEC special graphics set (`ESC ( 0`, SO/SI) would show
+/// `lqqqk`. This filter sits in front of the parser and maps those bytes
+/// to Unicode, passing escape sequences through untouched.
+#[derive(Default)]
+pub struct DecGraphics {
+    g0: bool,
+    g1: bool,
+    shifted: bool,
+    state: DecState,
+}
+
+#[derive(Default, Clone, Copy)]
+enum DecState {
+    #[default]
+    Ground,
+    Esc,
+    Designate(bool), // true = G1
+    Csi,
+    Osc,
+    OscEsc,
+}
+
+const DEC_GLYPHS: [char; 32] = [
+    ' ', '◆', '▒', '␉', '␌', '␍', '␊', '°', '±', '␤', '␋', '┘', '┐', '┌', '└', '┼',
+    '⎺', '⎻', '─', '⎼', '⎽', '├', '┤', '┴', '┬', '│', '≤', '≥', 'π', '≠', '£', '·',
+];
+
+impl DecGraphics {
+    fn filter(&mut self, input: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(input.len() + 16);
+        for &b in input {
+            self.state = match self.state {
+                DecState::Ground => match b {
+                    0x1b => DecState::Esc,
+                    0x0e => { self.shifted = true; DecState::Ground }
+                    0x0f => { self.shifted = false; DecState::Ground }
+                    0x5f..=0x7e if (if self.shifted { self.g1 } else { self.g0 }) => {
+                        let mut tmp = [0u8; 4];
+                        out.extend_from_slice(DEC_GLYPHS[(b - 0x5f) as usize].encode_utf8(&mut tmp).as_bytes());
+                        DecState::Ground
+                    }
+                    _ => { out.push(b); DecState::Ground }
+                },
+                DecState::Esc => match b {
+                    b'(' => DecState::Designate(false),
+                    b')' => DecState::Designate(true),
+                    b'[' => { out.extend_from_slice(b"\x1b["); DecState::Csi }
+                    b']' | b'P' | b'_' => { out.extend_from_slice(&[0x1b, b]); DecState::Osc }
+                    _ => { out.extend_from_slice(&[0x1b, b]); DecState::Ground }
+                },
+                DecState::Designate(g1) => {
+                    if g1 { self.g1 = b == b'0' } else { self.g0 = b == b'0' }
+                    DecState::Ground
+                }
+                DecState::Csi => {
+                    out.push(b);
+                    if (0x40..=0x7e).contains(&b) { DecState::Ground } else { DecState::Csi }
+                }
+                DecState::Osc => {
+                    out.push(b);
+                    match b {
+                        0x07 => DecState::Ground,
+                        0x1b => DecState::OscEsc,
+                        _ => DecState::Osc,
+                    }
+                }
+                DecState::OscEsc => { out.push(b); DecState::Ground }
+            };
+        }
+        out
+    }
+}
+
+// ------------------------------------------------------------- windows ----
+
+/// What the app tells the terminal besides screen content.
+#[derive(Default)]
+pub struct Events {
+    pub title: Option<String>,
+    pub bell: bool,
+}
+
+impl vt100::Callbacks for Events {
+    fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
+        let t = String::from_utf8_lossy(title).trim().to_string();
+        self.title = (!t.is_empty()).then_some(t);
+    }
+    fn audible_bell(&mut self, _: &mut vt100::Screen) {
+        self.bell = true;
+    }
+}
+
+pub type Parser = vt100::Parser<Events>;
+
+pub struct Win {
+    pub id: usize,
+    pub name: String,
+    pub glyph: String,
+    pub nerd: String,
+    pub rect: Rect,
+    /// Some while maximised, snapped or tiled: the free-floating rect to go back to.
+    pub restore: Option<Rect>,
+    pub minimized: bool,
+    pub born: Instant,
+    pub parser: Arc<Mutex<Parser>>,
+    writer: Box<dyn Write + Send>,
+    master: Box<dyn MasterPty + Send>,
+    pub child: Box<dyn Child + Send + Sync>,
+}
+
+pub fn nz(v: u16) -> NonZeroU16 {
+    NonZeroU16::new(v.max(1)).unwrap()
+}
+
+pub fn inner_of(r: Rect) -> Rect {
+    Rect::new(r.x + 1, r.y + 1, r.width.saturating_sub(2), r.height.saturating_sub(2))
+}
+
+impl Win {
+    pub fn spawn(
+        app: &AppEntry,
+        rect: Rect,
+        id: usize,
+        tx: mpsc::Sender<()>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let inner = inner_of(rect);
+        let pair = native_pty_system().openpty(PtySize {
+            rows: inner.height.max(1),
+            cols: inner.width.max(1),
+            pixel_width: 0,
+            pixel_height: 0,
+        })?;
+
+        let mut cmd = match app.cmd.split_first() {
+            Some((prog, args)) => {
+                let mut c = CommandBuilder::new(prog);
+                c.args(args);
+                c
+            }
+            None => CommandBuilder::new_default_prog(),
+        };
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        cmd.env("TUIDESK", "1");
+        if let Some(home) = std::env::var_os("HOME") {
+            cmd.cwd(home);
+        }
+        let child = pair.slave.spawn_command(cmd)?;
+        drop(pair.slave);
+
+        let parser = Arc::new(Mutex::new(vt100::Parser::new_with_callbacks(nz(inner.height), nz(inner.width), 0, Events::default())));
+        let mut reader = pair.master.try_clone_reader()?;
+        let writer = pair.master.take_writer()?;
+
+        let p = parser.clone();
+        thread::spawn(move || {
+            let mut buf = [0u8; 16 * 1024];
+            let mut dec = DecGraphics::default();
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        let bytes = dec.filter(&buf[..n]);
+                        p.lock().unwrap().process(&bytes);
+                        let _ = tx.send(());
+                    }
+                }
+            }
+            let _ = tx.send(());
+        });
+
+        Ok(Win {
+            id,
+            name: app.name.clone(),
+            glyph: app.glyph.clone(),
+            nerd: app.nerd.clone(),
+            rect,
+            restore: None,
+            minimized: false,
+            born: Instant::now(),
+            parser,
+            writer,
+            master: pair.master,
+            child,
+        })
+    }
+
+    pub fn set_rect(&mut self, rect: Rect) {
+        let resized = rect.width != self.rect.width || rect.height != self.rect.height;
+        self.rect = rect;
+        if resized {
+            let i = inner_of(rect);
+            let _ = self.master.resize(PtySize {
+                rows: i.height.max(1),
+                cols: i.width.max(1),
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+            self.parser.lock().unwrap().set_size(nz(i.height), nz(i.width));
+        }
+    }
+
+    /// Forward a mouse event to the app if it asked for mouse reporting.
+    /// `clamp` keeps coordinates inside the window (for captured drags).
+    /// Returns true if the app consumed it.
+    pub fn mouse(&mut self, m: &MouseEvent, clamp: bool) -> bool {
+        let inner = inner_of(self.rect);
+        let p = Position::new(m.column, m.row);
+        if !clamp && !inner.contains(p) {
+            return false;
+        }
+        let col = p.x.clamp(inner.x, inner.right().saturating_sub(1)) - inner.x;
+        let row = p.y.clamp(inner.y, inner.bottom().saturating_sub(1)) - inner.y;
+        let (mode, enc) = {
+            let parser = self.parser.lock().unwrap();
+            (parser.screen().mouse_protocol_mode(), parser.screen().mouse_protocol_encoding())
+        };
+        match mouse_bytes(mode, enc, m.kind, m.modifiers, col, row) {
+            Some(bytes) => {
+                self.send(&bytes);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn wants_mouse(&self) -> bool {
+        self.parser.lock().unwrap().screen().mouse_protocol_mode() != vt100::MouseProtocolMode::None
+    }
+
+    pub fn icon(&self) -> &str {
+        crate::theme::icon(&self.glyph, &self.nerd)
+    }
+
+    /// "Name · title the app set", or just the name.
+    pub fn title(&self) -> String {
+        match &self.parser.lock().unwrap().callbacks().title {
+            Some(t) if t != &self.name => format!("{} · {t}", self.name),
+            _ => self.name.clone(),
+        }
+    }
+
+    pub fn take_bell(&self) -> bool {
+        std::mem::take(&mut self.parser.lock().unwrap().callbacks_mut().bell)
+    }
+
+    pub fn send(&mut self, bytes: &[u8]) {
+        let _ = self.writer.write_all(bytes);
+        let _ = self.writer.flush();
+    }
+}
+
+impl Drop for Win {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.try_wait();
+    }
+}
+
+/// Encode a key press the way xterm would.
+pub fn key_bytes(k: &KeyEvent, app_cursor: bool) -> Vec<u8> {
+    let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = k.modifiers.contains(KeyModifiers::ALT);
+    let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+    let modcode = 1 + shift as u8 + 2 * alt as u8 + 4 * ctrl as u8;
+
+    let cursor = |ch: char| -> Vec<u8> {
+        if modcode > 1 {
+            format!("\x1b[1;{modcode}{ch}").into_bytes()
+        } else if app_cursor {
+            format!("\x1bO{ch}").into_bytes()
+        } else {
+            format!("\x1b[{ch}").into_bytes()
+        }
+    };
+    let tilde = |n: u8| -> Vec<u8> {
+        if modcode > 1 {
+            format!("\x1b[{n};{modcode}~").into_bytes()
+        } else {
+            format!("\x1b[{n}~").into_bytes()
+        }
+    };
+
+    let mut out = match k.code {
+        KeyCode::Char(c) if ctrl => {
+            let b = match c.to_ascii_lowercase() {
+                l @ 'a'..='z' => l as u8 - b'a' + 1,
+                ' ' | '@' | '2' => 0,
+                '[' | '3' => 27,
+                '\\' | '4' => 28,
+                ']' | '5' => 29,
+                '^' | '6' => 30,
+                '_' | '7' | '-' => 31,
+                _ => return Vec::new(),
+            };
+            vec![b]
+        }
+        KeyCode::Char(c) => c.to_string().into_bytes(),
+        KeyCode::Enter => vec![b'\r'],
+        KeyCode::Tab => vec![b'\t'],
+        KeyCode::BackTab => b"\x1b[Z".to_vec(),
+        KeyCode::Backspace => vec![0x7f],
+        KeyCode::Esc => vec![0x1b],
+        KeyCode::Up => cursor('A'),
+        KeyCode::Down => cursor('B'),
+        KeyCode::Right => cursor('C'),
+        KeyCode::Left => cursor('D'),
+        KeyCode::Home => cursor('H'),
+        KeyCode::End => cursor('F'),
+        KeyCode::Insert => tilde(2),
+        KeyCode::Delete => tilde(3),
+        KeyCode::PageUp => tilde(5),
+        KeyCode::PageDown => tilde(6),
+        KeyCode::F(n @ 1..=4) => format!("\x1bO{}", b"PQRS"[n as usize - 1] as char).into_bytes(),
+        KeyCode::F(n @ 5..=12) => tilde([15, 17, 18, 19, 20, 21, 23, 24][n as usize - 5]),
+        _ => Vec::new(),
+    };
+    if alt && matches!(k.code, KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Enter) && !out.is_empty() {
+        out.insert(0, 0x1b);
+    }
+    out
+}
+
+/// Encode a mouse event as xterm would, honouring the app's requested mode.
+/// `col`/`row` are 0-based inside the window.
+pub fn mouse_bytes(
+    mode: vt100::MouseProtocolMode,
+    enc: vt100::MouseProtocolEncoding,
+    kind: MouseEventKind,
+    mods: KeyModifiers,
+    col: u16,
+    row: u16,
+) -> Option<Vec<u8>> {
+    use vt100::MouseProtocolMode as M;
+    let btn_code = |b: MouseButton| match b {
+        MouseButton::Left => 0u16,
+        MouseButton::Middle => 1,
+        MouseButton::Right => 2,
+    };
+    // (button code, is_release)
+    let (mut code, release) = match kind {
+        MouseEventKind::Down(b) => (btn_code(b), false),
+        MouseEventKind::Up(b) if mode != M::Press => (btn_code(b), true),
+        MouseEventKind::Drag(b) if matches!(mode, M::ButtonMotion | M::AnyMotion) => (btn_code(b) + 32, false),
+        MouseEventKind::Moved if mode == M::AnyMotion => (3 + 32, false),
+        MouseEventKind::ScrollUp => (64, false),
+        MouseEventKind::ScrollDown => (65, false),
+        MouseEventKind::ScrollLeft => (66, false),
+        MouseEventKind::ScrollRight => (67, false),
+        _ => return None,
+    };
+    if mode == M::None {
+        return None;
+    }
+    if mods.contains(KeyModifiers::SHIFT) {
+        code += 4;
+    }
+    if mods.contains(KeyModifiers::ALT) {
+        code += 8;
+    }
+    if mods.contains(KeyModifiers::CONTROL) {
+        code += 16;
+    }
+    let (x, y) = (col + 1, row + 1);
+    Some(match enc {
+        vt100::MouseProtocolEncoding::Sgr => {
+            format!("\x1b[<{code};{x};{y}{}", if release { 'm' } else { 'M' }).into_bytes()
+        }
+        legacy => {
+            // old protocols can't say which button was released
+            let code = if release { 3 + (code & !3) } else { code };
+            let mut out = b"\x1b[M".to_vec();
+            for v in [code, x, y] {
+                let v = (v + 32) as u32;
+                if legacy == vt100::MouseProtocolEncoding::Utf8 {
+                    let c = char::from_u32(v.min(2047)).unwrap_or(' ');
+                    out.extend_from_slice(c.to_string().as_bytes());
+                } else {
+                    out.push(v.min(255) as u8);
+                }
+            }
+            out
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dec_graphics_maps_line_drawing() {
+        let mut f = DecGraphics::default();
+        // ESC(0 on, "lqk", ESC(B off, then plain "lqk"
+        let out = f.filter(b"\x1b(0lqk\x1b(Blqk");
+        assert_eq!(String::from_utf8(out).unwrap(), "┌─┐lqk");
+    }
+
+    #[test]
+    fn dec_graphics_shift_out_and_split_reads() {
+        let mut f = DecGraphics::default();
+        let mut out = f.filter(b"\x1b)");
+        out.extend(f.filter(b"0\x0ex\x0fx"));
+        assert_eq!(String::from_utf8(out).unwrap(), "│x");
+    }
+
+    #[test]
+    fn dec_graphics_leaves_escape_sequences_alone() {
+        let mut f = DecGraphics::default();
+        let out = f.filter(b"\x1b(0\x1b[1;31mq\x1b]0;title\x07q");
+        assert_eq!(String::from_utf8(out).unwrap(), "\x1b[1;31m─\x1b]0;title\x07─");
+    }
+
+    #[test]
+    fn mouse_sgr_and_modes() {
+        use vt100::{MouseProtocolEncoding as E, MouseProtocolMode as M};
+        let down = MouseEventKind::Down(MouseButton::Left);
+        let up = MouseEventKind::Up(MouseButton::Left);
+        assert_eq!(mouse_bytes(M::PressRelease, E::Sgr, down, KeyModifiers::NONE, 4, 2).unwrap(), b"\x1b[<0;5;3M");
+        assert_eq!(mouse_bytes(M::PressRelease, E::Sgr, up, KeyModifiers::NONE, 4, 2).unwrap(), b"\x1b[<0;5;3m");
+        assert!(mouse_bytes(M::Press, E::Sgr, up, KeyModifiers::NONE, 4, 2).is_none());
+        assert!(mouse_bytes(M::None, E::Sgr, down, KeyModifiers::NONE, 4, 2).is_none());
+        assert_eq!(mouse_bytes(M::PressRelease, E::Default, up, KeyModifiers::NONE, 0, 0).unwrap(), b"\x1b[M#!!");
+    }
+}

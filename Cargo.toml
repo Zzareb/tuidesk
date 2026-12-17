@@ -1,0 +1,10 @@
+[package]
+name = "tuidesk"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chrono = "0.4.46"
+portable-pty = "0.9.0"
+ratatui = "0.30.2"
+vt100 = "0.18.1"
