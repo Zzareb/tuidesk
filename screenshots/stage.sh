@@ -21,6 +21,13 @@ term_demo(){
   k "clear; printf '\\e[1;35m◆ tuidesk\\e[0m · catppuccin\\n\\n'; for c in 1 2 3 4 5 6; do printf \"\\e[4\${c}m      \\e[0m \"; done; printf '\\n\\n'; ls --color=always -C -w 52 /" Enter
 }
 
+echo "First run"
+tmux -L shot kill-server 2>/dev/null || true
+CFG=$(mktemp -d); HOMEDIR=$(mktemp -d)
+tmux -L shot -f "$CONF" new-session -d -s t -x $W -y $H "env HOME=$HOMEDIR XDG_CONFIG_HOME=$CFG ./target/release/tuidesk"
+sleep 1.5; k Right; k Right
+shot 00-first-run 0.8
+
 echo "Mocha · Sunset"
 start mocha sunset
 shot 01-desktop 1.5

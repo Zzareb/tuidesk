@@ -66,6 +66,32 @@ Needs Rust 1.85 or newer, on Linux (macOS should work too).
 cargo install --path .
 ```
 
+### First run
+
+The first time you start `tuidesk`, it asks how your terminals should share
+the screen:
+
+![Layout picker](screenshots/00-first-run.png)
+
+| Choice | Panes |
+|---|---|
+| **Tall** | One main pane on the left, the rest stacked on the right |
+| **Wide** | One main pane on top, the rest side by side below |
+| **Grid** | Equal panes in rows and columns |
+| **Columns** | Every pane side by side |
+| **Rows** | Every pane stacked |
+| **Desktop** | No tiling: floating windows on a wallpaper, with a dock |
+
+Pick with the arrows, `1`–`6` or the mouse, then press `Enter` (`Esc` keeps
+Tall). The choice is saved to `settings.conf` as `mode` and `layout`, so
+later runs go straight in. Change it any time:
+
+- `Alt+R` / `Alt+Shift+R` cycle layouts, or search "layout" in the find bar.
+  The last one you use becomes the default for new tabs.
+- `Alt+D` switches between tiling and the desktop.
+- `tuidesk --tiles` or `tuidesk --desktop` start in that mode and remember it.
+- Delete `~/.config/tuidesk/settings.conf` to see the picker again.
+
 ### Font
 
 tuidesk carries JetBrains Mono Nerd Font Mono inside its binary. The terminal
