@@ -409,7 +409,7 @@ impl Desk {
             Action::RoundCaps => {
                 theme::toggle_round_caps();
                 if theme::round_caps() {
-                    self.toast_for("Needs a Nerd Font in your terminal:  tuidesk --install-font", Duration::from_secs(5));
+                    self.toast_for("Needs a Nerd Font:  run  tuidesk --window", Duration::from_secs(5));
                 }
             }
             Action::Tile => self.tile(),
@@ -1098,9 +1098,13 @@ fn run(term: &mut DefaultTerminal) -> io::Result<()> {
 fn main() -> io::Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("--install-font") => return fonts::install(),
+        Some("--window") => {
+            let rest: Vec<String> = std::env::args().skip(2).skip_while(|a| a == "--").collect();
+            return fonts::open_window(&rest);
+        }
         Some("-h" | "--help") => {
             println!(
-                "tuidesk — a desktop in your terminal\n\n  tuidesk                 start the desktop\n  tuidesk --install-font  install the bundled JetBrains Mono Nerd Font\n"
+                "tuidesk — a desktop in your terminal\n\n  tuidesk                 start the desktop\n  tuidesk --window [CMD]  open in a new terminal window with the bundled font\n                          (CMD instead of tuidesk, e.g.  ssh -t host tuidesk)\n  tuidesk --install-font  install the bundled JetBrains Mono Nerd Font and a menu entry\n"
             );
             return Ok(());
         }

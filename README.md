@@ -43,19 +43,40 @@ cargo install --path .
 
 ### Font
 
-tuidesk carries JetBrains Mono Nerd Font Mono inside its binary. To install it
-for your user:
+tuidesk carries JetBrains Mono Nerd Font Mono inside its binary. The terminal
+draws the text, not tuidesk, so the font has to be set in the terminal.
+tuidesk can do that for you:
 
 ```bash
-tuidesk --install-font
+tuidesk --window
 ```
 
-This copies the font to `~/.local/share/fonts/tuidesk` (on macOS,
-`~/Library/Fonts/tuidesk`) and refreshes the font cache. Then set
-**JetBrainsMono Nerd Font Mono** as your terminal's font, and turn on
-**Nerd Font mode** from the launcher (or start with `TUIDESK_NERD_FONT=1`).
+This installs the font if needed and opens tuidesk in a new window of kitty,
+WezTerm, Alacritty, Ghostty, foot or xterm (`$TERMINAL` first, if it is one of
+them) with the font set and Nerd Font mode on. `TUIDESK_FONT_SIZE` changes
+the size (default 12).
+
+`tuidesk --install-font` installs the font and adds a "tuidesk" entry to your
+app menu that runs `tuidesk --window`. To use the font in a terminal you
+already have open, set its font to **JetBrainsMono Nerd Font Mono** and turn
+on **Nerd Font mode** from the launcher (or start with `TUIDESK_NERD_FONT=1`).
 
 Without it, tuidesk falls back to plain glyphs that any good monospace font has.
+
+### Over SSH
+
+tuidesk is an ordinary terminal program, so it works over SSH, mouse included.
+The apps and the clock widget's load and memory figures come from the remote
+machine; the font comes from your local terminal. To get both, run this on
+your own machine:
+
+```bash
+tuidesk --window ssh -t myserver TUIDESK_NERD_FONT=1 tuidesk
+```
+
+`--window` runs any command you give it in place of tuidesk. Nerd Font mode
+also sticks once you turn it on from the launcher, since it is saved in the
+remote `settings.conf`.
 
 ## Keys
 
