@@ -343,7 +343,7 @@ const DIGITS: [[&str; 3]; 10] = [
 pub const BIG_TIME_W: u16 = 5 + 1 + 5 + 3 + 5 + 1 + 5;
 
 /// Big "HH:MM"; the colon dims on odd seconds.
-fn big_time(buf: &mut Buffer, x: u16, y: u16, hh: u32, mm: u32, colon_on: bool, fg: Rgb, dim: Rgb) {
+pub fn big_time(buf: &mut Buffer, x: u16, y: u16, hh: u32, mm: u32, colon_on: bool, fg: Rgb, dim: Rgb) {
     let st = Style::new().fg(c(fg)).add_modifier(Modifier::BOLD);
     let digit = |buf: &mut Buffer, x: u16, d: u32| {
         for (row, line) in DIGITS[d as usize].iter().enumerate() {
@@ -367,7 +367,7 @@ thread_local! {
 }
 
 /// "load 0.12 · mem 23% · up 3h 12m", refreshed once a second.
-fn sysinfo() -> String {
+pub fn sysinfo() -> String {
     let now = Local::now().second();
     SYS.with(|s| {
         let mut s = s.borrow_mut();
@@ -430,27 +430,10 @@ pub fn title_button(r: Rect, p: Position) -> Option<usize> {
     })
 }
 
-pub fn draw_window(buf: &mut Buffer, w: &Win, focused: bool, desk: Rect, hover: Option<Position>) {
+/// Rounded border with a centred title and the three title-bar dots;
+/// `first` is the symbol the first dot shows when hovered.
+pub fn frame(buf: &mut Buffer, r: Rect, label: &str, focused: bool, hover: Option<Position>, first: &str) {
     let t = th();
-    // opening animation: grow from 90% and fade in
-    let k = ease_out(w.born.elapsed().as_secs_f32() * 1000.0 / OPEN_MS);
-    let full = w.rect;
-    let r = if k < 1.0 {
-        let s = 0.9 + 0.1 * k;
-        let (nw, nh) = (((full.width as f32) * s) as u16, ((full.height as f32) * s) as u16);
-        Rect::new(full.x + (full.width - nw) / 2, full.y + (full.height - nh) / 2, nw.max(4), nh.max(3))
-    } else {
-        full
-    };
-
-    shadow(buf, r, desk);
-    if focused && !t.light {
-        glow(buf, r, desk, t.lavender, 0.05);
-    }
-    let alpha = if focused { 0.74 } else { 0.82 } * (0.5 + 0.5 * k);
-    let glass = frost(buf, r, t.base, alpha);
-    paint_glass(buf, r, &glass);
-
     let hovered = hover.and_then(|p| title_button(r, p));
     let dot = |i: usize, col: Rgb, sym: &str| {
         let col = if focused || hovered.is_some() { col } else { t.surface2 };
@@ -460,8 +443,8 @@ pub fn draw_window(buf: &mut Buffer, w: &Win, focused: bool, desk: Rect, hover: 
             Span::styled(" ● ", Style::new().fg(c(col)))
         }
     };
-    let buttons = Line::from(vec![dot(0, t.yellow, "⊖"), dot(1, t.green, "⊕"), dot(2, t.red, "⊗")]).right_aligned();
-    let label = ellipsize(&format!("{}  {}", w.icon(), w.title()), r.width.saturating_sub(16) as usize);
+    let buttons = Line::from(vec![dot(0, t.yellow, first), dot(1, t.green, "⊕"), dot(2, t.red, "⊗")]).right_aligned();
+    let label = ellipsize(label, r.width.saturating_sub(16) as usize);
     let title = Line::from(Span::styled(
         format!(" {label} "),
         if focused { Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD) } else { Style::new().fg(c(t.overlay1)) },
@@ -473,6 +456,39 @@ pub fn draw_window(buf: &mut Buffer, w: &Win, focused: bool, desk: Rect, hover: 
         .title(title)
         .title(buttons)
         .render(r, buf);
+}
+
+/// Draw a window: floating glass on the desktop, or a solid pane when
+/// `tiled` (focused panes on base, the rest a shade darker).
+pub fn draw_window(buf: &mut Buffer, w: &Win, focused: bool, desk: Rect, hover: Option<Position>, tiled: bool) {
+    let t = th();
+    // opening animation: grow from 90% and fade in (tiled panes only fade)
+    let k = ease_out(w.born.elapsed().as_secs_f32() * 1000.0 / OPEN_MS);
+    let full = w.rect;
+    let r = if k < 1.0 && !tiled {
+        let s = 0.9 + 0.1 * k;
+        let (nw, nh) = (((full.width as f32) * s) as u16, ((full.height as f32) * s) as u16);
+        Rect::new(full.x + (full.width - nw) / 2, full.y + (full.height - nh) / 2, nw.max(4), nh.max(3))
+    } else {
+        full
+    };
+
+    let glass = if tiled {
+        let bg = if focused { t.base } else { lerp(t.base, t.mantle, 0.7) };
+        vec![bg; r.area() as usize]
+    } else {
+        shadow(buf, r, desk);
+        if focused && !t.light {
+            glow(buf, r, desk, t.lavender, 0.05);
+        }
+        let alpha = if focused { 0.74 } else { 0.82 } * (0.5 + 0.5 * k);
+        frost(buf, r, t.base, alpha)
+    };
+    paint_glass(buf, r, &glass);
+
+    // floating: minimise, maximise, close; tiled: split, zoom, close
+    let label = format!("{}  {}", w.icon(), w.title());
+    frame(buf, r, &label, focused, hover, if tiled { "◫" } else { "⊖" });
 
     let inner = inner_of(r);
     let parser = w.parser.lock().unwrap();
@@ -519,6 +535,38 @@ pub fn idx_rgb(i: u8) -> Rgb {
     }
 }
 
+/// Relative luminance, 0 (black) to 1 (white).
+fn luma((r, g, b): Rgb) -> f32 {
+    let lin = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+/// WCAG contrast ratio between two colours, 1 to 21.
+fn contrast(a: Rgb, b: Rgb) -> f32 {
+    let (x, y) = (luma(a), luma(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// `fg` if it reads well on `bg`, else whichever of the theme's darkest and
+/// lightest text colours reads better.
+fn readable(fg: Rgb, bg: Rgb, t: &crate::theme::Theme) -> Rgb {
+    if contrast(fg, bg) >= 4.5 {
+        return fg;
+    }
+    let (dark, light) = if t.light { (t.text, t.base) } else { (t.crust, t.text) };
+    if contrast(dark, bg) >= contrast(light, bg) { dark } else { light }
+}
+
+/// An app background over the glass. On dark flavours a very light colour is
+/// mixed in less, so highlight bars read as tinted rather than white blocks.
+fn soft(glass: Rgb, col: Rgb, k: f32, t: &crate::theme::Theme) -> Rgb {
+    let k = if !t.light && luma(col) > 0.35 { k.min(0.62) } else { k };
+    lerp(glass, col, k)
+}
+
 /// Style for one cell of an app's screen, on glass `glass`, faded in by `k`.
 fn cell_style(cell: &vt100::Cell, glass: Rgb, k: f32) -> Style {
     let t = th();
@@ -535,15 +583,18 @@ fn cell_style(cell: &vt100::Cell, glass: Rgb, k: f32) -> Style {
         vt100::Color::Idx(0 | 16) | vt100::Color::Rgb(0, 0, 0) => lerp(glass, black, 0.5),
         vt100::Color::Idx(4) => lerp(glass, t.blue, 0.16),
         vt100::Color::Idx(12) => lerp(glass, t.blue, 0.26),
-        vt100::Color::Idx(i) => lerp(glass, idx_rgb(i), 0.88),
-        vt100::Color::Rgb(r, g, b) => lerp(glass, (r, g, b), 0.88),
+        vt100::Color::Idx(i) => soft(glass, idx_rgb(i), 0.88, t),
+        vt100::Color::Rgb(r, g, b) => soft(glass, (r, g, b), 0.88, t),
     };
     // reverse video is resolved here, so it swaps the themed colours
     let (fg, bg) = if cell.inverse() {
-        (if bg == glass { t.base } else { bg }, lerp(glass, fg, 0.9))
+        (if bg == glass { t.base } else { bg }, soft(glass, fg, 0.85, t))
     } else {
         (fg, bg)
     };
+    // a highlighted bar must stay readable: light text on a light bar (or dark on
+    // dark) switches to the theme's darkest or lightest text
+    let fg = readable(fg, bg, t);
     let fg = if k < 1.0 { lerp(bg, fg, k) } else { fg };
     let mut st = Style::new().fg(c(fg)).bg(c(bg));
     for (on, m) in [
@@ -557,5 +608,21 @@ fn cell_style(cell: &vt100::Cell, glass: Rgb, k: f32) -> Style {
         }
     }
     st
+}
+
+#[cfg(test)]
+mod contrast_tests {
+    use super::*;
+
+    #[test]
+    fn light_bars_get_dark_text() {
+        let t = th();
+        // white text on a near-white bar turns dark
+        assert!(contrast(readable(t.text, (235, 235, 240), t), (235, 235, 240)) >= 4.5);
+        // dark text on a dark bar turns light
+        assert!(contrast(readable((20, 20, 30), t.base, t), t.base) >= 4.5);
+        // a readable pair is left alone
+        assert_eq!(readable(t.text, t.base, t), t.text);
+    }
 }
 

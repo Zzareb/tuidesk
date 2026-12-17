@@ -8,11 +8,12 @@ k(){ tmux -L shot send-keys -t t "$@"; sleep 0.2; }
 rep(){ n=$1; shift; for _ in $(seq "$n"); do k "$@"; done; }
 mouse(){ tmux -L shot send-keys -t t -l "$(printf '\e[<%s;%s;%s%s' "$1" "$2" "$3" "$4")"; sleep 0.15; }
 shot(){ sleep "${2:-1}"; tmux -L shot capture-pane -ept t > "$S/$1.ansi"; node "$S/ansi2png.js" "$S/$1.ansi" "$S/$1.png" $W $H; rm "$S/$1.ansi"; echo "  $1"; }
-start(){ # theme wallpaper
+start(){ # theme wallpaper [mode]
   tmux -L shot kill-server 2>/dev/null || true
   CFG=$(mktemp -d); mkdir -p "$CFG/tuidesk"
-  printf 'theme = %s\nwallpaper = %s\nwidget = on\nround_caps = on\n' "$1" "$2" > "$CFG/tuidesk/settings.conf"
-  tmux -L shot -f "$CONF" new-session -d -s t -x $W -y $H "env XDG_CONFIG_HOME=$CFG ./target/release/tuidesk"
+  printf 'mode = %s\ntheme = %s\nwallpaper = %s\nwidget = on\nround_caps = on\n' "${3:-desktop}" "$1" "$2" > "$CFG/tuidesk/settings.conf"
+  HOMEDIR=$(mktemp -d); mkdir -p "$HOMEDIR/projects/shop"; cp "$S"/demo/* "$HOMEDIR/projects/shop/"
+  tmux -L shot -f "$CONF" new-session -d -s t -x $W -y $H "env HOME=$HOMEDIR XDG_CONFIG_HOME=$CFG ./target/release/tuidesk"
   sleep 1
 }
 term_demo(){
@@ -44,5 +45,30 @@ echo "Macchiato · Mist"
 start macchiato mist
 k M-Space; k e; k d; k Enter; sleep 0.8; k M-k; sleep 0.3; k M-k
 k M-/; shot 07-shortcuts 0.8
+
+echo "Tiling · Mocha"
+start mocha sunset tiling
+k "(for i in 1 2 3; do timeout 4 sh -c 'while :; do :; done' & done; sleep 5; for i in 1 2; do timeout 3 sh -c 'while :; do :; done' & done) >/dev/null 2>&1 &" Enter
+term_demo
+k M-Space; k c; k l; k o; k c; k k; k Enter; sleep 0.4
+k M-Space; k s; k y; k s; k t; k Enter; sleep 0.4
+k M-c; sleep 0.5; k M-Space; k e; k d; k Enter; sleep 0.6; k M-1; sleep 0.3; k M-h
+shot 08-tiling 14
+
+echo "Tiling · Frappé"
+start frappe sunset tiling
+k "clear; printf '\e]0;~/notes\a'; ls --color=always -C -w 40 /usr" Enter
+k 'M-\'; sleep 0.5; k "clear; printf '\e]0;~/build\a'; seq -f 'line %g' 6" Enter
+k M--; sleep 0.5; k "clear; printf '\e]0;~/logs\a'; date" Enter
+k M-h; k M--; sleep 0.5; k "clear; printf '\e]0;~/scratch\a'" Enter
+k M-Space; k l; k a; k y; shot 09-tiling-layouts 5
+
+echo "Find bar · Mocha"
+start mocha sunset tiling
+k "cd ~/projects/shop && clear" Enter
+k M-Space; sleep 0.3; k -l "stock"; sleep 1; shot 10-find 1.5
+rep 5 BSpace; k -l "app.py"; sleep 1; k Enter; sleep 1.5
+k M-Space; sleep 0.3; k -l "sales"; sleep 1; k M-Enter; sleep 1
+k M-h; shot 11-edit-and-view 1.5
 
 tmux -L shot kill-server; rm -f "$CONF"

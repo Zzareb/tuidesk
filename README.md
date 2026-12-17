@@ -14,6 +14,8 @@ JetBrains Mono Nerd Font built in.
 | ![Windows](screenshots/02-windows.png) | ![Launcher](screenshots/03-launcher.png) |
 | ![Snapping](screenshots/04-snap-preview.png) | ![Snapped](screenshots/05-snapped.png) |
 | ![Latte, tiled](screenshots/06-latte-tiled.png) | ![Shortcuts](screenshots/07-shortcuts.png) |
+| ![Tiling mode with widgets](screenshots/08-tiling.png) | ![Layouts](screenshots/09-tiling-layouts.png) |
+| ![Find bar](screenshots/10-find.png) | ![Edit and view](screenshots/11-edit-and-view.png) |
 
 ## Features
 
@@ -21,9 +23,27 @@ JetBrains Mono Nerd Font built in.
   runs in a terminal runs here, mouse included (SGR, UTF-8 and X10 mouse
   modes). Window titles follow the app (`OSC 0/2`), and a bell in a
   background window gives it an attention marker and a toast.
-- **Launcher** (`Alt+Space`, or just start typing on the desktop). Fuzzy search
-  over apps, open windows, themes, wallpapers and settings.
-- **Window management.** Drag to move, drag the corner to resize, double-click
+- **Find bar** (`Alt+Space`, or just start typing on the desktop). One search
+  over apps, open windows, files in your home folder (ranked by fzf) and
+  settings, in sections, with a syntax-highlighted preview of the selected
+  file. `Enter` edits it, `Alt+Enter` opens it read-only, `Ctrl+T` opens it
+  (or an app) in a new tab. "Edit settings" and "Edit apps" open the config
+  files.
+- **Tiling mode** (`tuidesk --tiles`, `Alt+D` to switch). No desktop, just
+  terminals that split the screen: Tall, Wide, Grid, Columns and Rows layouts,
+  manual splits, zoom and tabs. Drag a border, or press `Alt+Shift+arrows`, to
+  resize; `Alt+=` evens sizes out. Your windows move across when you switch.
+- **Widget panes.** A Clock (the desktop's big clock, date and system line)
+  and a System pane (CPU and memory bars, a CPU history graph, load and
+  uptime) tile next to your terminals.
+- **Syntax highlighting** for Python, JSON, YAML, PHP, JavaScript, Rust, Go,
+  shell, HTML, SQL, Markdown, INI/TOML and more, in Catppuccin colours. CSV
+  and TSV show as aligned, coloured columns. `tuidesk view FILE` is a pager
+  with search; `tuidesk view --print FILE` prints highlighted text.
+- **micro and fzf built in.** The [micro](https://micro-editor.github.io)
+  editor and [fzf](https://github.com/junegunn/fzf) are bundled and unpacked on
+  first run, with a matching Catppuccin theme (see below).
+- **Window management** (desktop mode). Drag to move, drag the corner to resize, double-click
   the title to maximize. Drag to the top edge to maximize, or to a side to snap
   to half the screen, with a preview. `Alt+G` tiles every window.
 - **Catppuccin, four flavours.** Mocha, Macchiato, Frappé and Latte, with the
@@ -80,6 +100,8 @@ remote `settings.conf`.
 
 ## Keys
 
+### Desktop mode
+
 | Keys | Action |
 |---|---|
 | `Alt+Space` / `Alt+S` | Launcher |
@@ -98,6 +120,38 @@ remote `settings.conf`.
 
 Every other key goes to the focused app. Hold `Shift` while clicking or
 dragging to act on the desktop instead of the app.
+
+### Tiling mode
+
+| Keys | Action |
+|---|---|
+| `Alt+Space` | Find bar |
+| `Alt+T` | New terminal (follows the layout) |
+| `Alt+\` / `Alt+-` | Split side by side / stacked |
+| `Alt+H J K L`, `Alt+arrows` | Focus the pane that way |
+| `Alt+Shift+H J K L` | Swap with that pane |
+| `Alt+Shift+arrows` | Move the border |
+| `Alt+Enter` / `Alt+Z` | Zoom the pane |
+| `Alt+R` / `Alt+Shift+R` | Next / previous layout |
+| `Alt+=` | Even out sizes |
+| `Alt+N` / `Alt+Tab` | Next pane |
+| `Alt+W` | Close pane |
+| `Alt+C` | New tab |
+| `Alt+1`…`9`, `Alt+[` `Alt+]` | Go to tab |
+| `Alt+D` | Desktop mode |
+
+Drag a border to resize, double-click a title to zoom, and use the title's
+buttons to split, zoom or close.
+
+### Find bar
+
+| Keys | Action |
+|---|---|
+| `Enter` | Open: edit a file, launch an app, run a setting |
+| `Alt+Enter` | View the file read-only |
+| `Ctrl+T` | Open in a new tab (tiling mode) |
+| `↑` `↓` | Select |
+| `Esc` | Close |
 
 ## Configuration
 
@@ -118,11 +172,28 @@ and nvim/vim/nano, plus Python and `bc`.
 `settings.conf` is written for you when you change something in the launcher:
 
 ```
+mode = tiling          # tiling or desktop; --tiles / --desktop override it
 theme = mocha          # mocha, macchiato, frappe, latte
 wallpaper = sunset     # sunset, aurora, mist
 widget = on
 round_caps = off       # Nerd Font mode
 ```
+
+### Bundled micro and fzf
+
+The build downloads pinned releases of micro 2.0.15 and fzf 0.76.0 from their
+GitHub releases, checks their SHA-256 sums, and embeds them in the binary
+(about 20 MB in all). On first run they unpack to `~/.local/share/tuidesk/bin`
+(`~/Library/Application Support/tuidesk/bin` on macOS) and are put first on the
+`PATH` of every app tuidesk starts.
+
+- `EDITOR` and `VISUAL` default to micro when you have not set them.
+- micro gets a Catppuccin colour scheme that follows the flavour, unless you
+  already have your own `~/.config/micro`.
+- fzf gets matching colours through `FZF_DEFAULT_OPTS`, unless you set it.
+- Offline builds: point `TUIDESK_TOOLS_DIR` at a folder holding the release
+  archives, or set `TUIDESK_NO_BUNDLE=1` to build without them (tuidesk then
+  uses micro and fzf from your `PATH` if they are there).
 
 ## How it works
 
@@ -147,4 +218,5 @@ cargo build --release && ./screenshots/stage.sh
 ## Licence
 
 MIT, see `LICENSE`. The bundled font is under the SIL Open Font License 1.1,
-see `assets/fonts/OFL.txt`.
+see `assets/fonts/OFL.txt`. The bundled micro and fzf are MIT licensed, see
+`assets/licenses/`.

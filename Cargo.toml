@@ -5,6 +5,12 @@ edition = "2024"
 
 [dependencies]
 chrono = "0.4.46"
+flate2 = "1.1.11"
 portable-pty = "0.9.0"
 ratatui = "0.30.2"
+syntect = { version = "5.3.0", default-features = false, features = ["default-syntaxes", "parsing", "regex-fancy"] }
+tar = "0.4.47"
 vt100 = "0.18.1"
+
+[build-dependencies]
+sha2 = "0.11.3"

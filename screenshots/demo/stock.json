@@ -1,0 +1,4 @@
+[
+  {"name": "widget", "qty": 3, "price": 9.99},
+  {"name": "gadget", "qty": 12, "price": 120.5, "tags": ["new", null]}
+]

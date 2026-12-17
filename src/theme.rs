@@ -133,6 +133,7 @@ static THEME: AtomicUsize = AtomicUsize::new(0);
 static WALLPAPER: AtomicUsize = AtomicUsize::new(0);
 static WIDGET: AtomicBool = AtomicBool::new(true);
 static ROUND: AtomicBool = AtomicBool::new(false);
+static TILING: AtomicBool = AtomicBool::new(false);
 
 pub fn th() -> &'static Theme {
     &THEMES[THEME.load(Ordering::Relaxed) % THEMES.len()]
@@ -184,6 +185,19 @@ pub fn toggle_round_caps() {
     save();
 }
 
+/// Start in tiling mode instead of on the desktop.
+pub fn tiling() -> bool {
+    TILING.load(Ordering::Relaxed)
+}
+
+/// Remember the mode for next time; `save` writes it to settings.conf.
+pub fn set_tiling(on: bool, save_it: bool) {
+    TILING.store(on, Ordering::Relaxed);
+    if save_it {
+        save();
+    }
+}
+
 /// Read `~/.config/tuidesk/settings.conf` (`key = value` lines).
 pub fn load() {
     if std::env::var("TUIDESK_NERD_FONT").is_ok_and(|v| v != "0" && !v.is_empty()) {
@@ -209,6 +223,7 @@ pub fn load() {
             }
             "widget" => WIDGET.store(v != "off" && v != "false", Ordering::Relaxed),
             "round_caps" => ROUND.store(v == "on" || v == "true", Ordering::Relaxed),
+            "mode" => TILING.store(v == "tiling" || v == "tiles", Ordering::Relaxed),
             _ => {}
         }
     }
@@ -218,7 +233,8 @@ fn save() {
     let Some(dir) = crate::apps::config_dir() else { return };
     let _ = std::fs::create_dir_all(&dir);
     let body = format!(
-        "# tuidesk settings\ntheme = {}\nwallpaper = {}\nwidget = {}\nround_caps = {}\n",
+        "# tuidesk settings\nmode = {}\ntheme = {}\nwallpaper = {}\nwidget = {}\nround_caps = {}\n",
+        if tiling() { "tiling" } else { "desktop" },
         th().name.to_lowercase().replace('é', "e"),
         WALLPAPERS[wallpaper()].to_lowercase(),
         if widget() { "on" } else { "off" },

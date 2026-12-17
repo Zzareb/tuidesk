@@ -1,0 +1,8 @@
+name: tuidesk
+version: 0.2
+features:
+  - tiling
+  - widgets # new
+settings:
+  theme: mocha
+  nerd_font: true

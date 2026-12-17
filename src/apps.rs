@@ -15,6 +15,11 @@ impl AppEntry {
         AppEntry { name: "Terminal".into(), glyph: ">_".into(), nerd: "\u{f120}".into(), cmd: vec![] }
     }
 
+    /// fzf over your files, with coloured previews; Enter edits the pick.
+    pub fn find_file() -> Self {
+        AppEntry { name: "Find file".into(), glyph: "»".into(), nerd: "\u{f002}".into(), cmd: crate::tools::find_file_command() }
+    }
+
     pub fn icon(&self) -> &str {
         crate::theme::icon(&self.glyph, &self.nerd)
     }
@@ -49,6 +54,10 @@ pub fn load_apps() -> Vec<AppEntry> {
             })
             .collect();
         if !apps.is_empty() {
+            let mut apps = apps;
+            if crate::tools::find("fzf").is_some() && !apps.iter().any(|a| a.name == "Find file") {
+                apps.push(AppEntry::find_file());
+            }
             return apps;
         }
     }
@@ -62,6 +71,7 @@ pub fn load_apps() -> Vec<AppEntry> {
         ("Files", "◫", "\u{f07b}", "yazi"),
         ("Files", "◫", "\u{f07b}", "mc"),
         ("Files", "◫", "\u{f07b}", "ranger"),
+        ("Editor", "≡", "\u{f044}", "micro"),
         ("Editor", "≡", "\u{f044}", "nvim"),
         ("Editor", "≡", "\u{f044}", "vim"),
         ("Editor", "≡", "\u{f044}", "nano"),
@@ -71,7 +81,9 @@ pub fn load_apps() -> Vec<AppEntry> {
     let mut apps: Vec<AppEntry> = Vec::new();
     for (name, glyph, nerd, cmd) in candidates {
         let prog = cmd.split_whitespace().next();
-        if apps.iter().any(|a| a.name == *name) || prog.is_some_and(|p| !in_path(p)) {
+        // micro and fzf may be bundled rather than on PATH
+        let found = |p: &str| in_path(p) || crate::tools::find(p).is_some();
+        if apps.iter().any(|a| a.name == *name) || prog.is_some_and(|p| !found(p)) {
             continue;
         }
         apps.push(AppEntry {
@@ -81,6 +93,22 @@ pub fn load_apps() -> Vec<AppEntry> {
             cmd: cmd.split_whitespace().map(String::from).collect(),
         });
     }
+    if crate::tools::find("fzf").is_some() {
+        let at = apps.iter().position(|a| a.name == "Editor").map_or(apps.len(), |i| i + 1);
+        apps.insert(at, AppEntry::find_file());
+    }
     apps
 }
 
+/// A starting apps.conf listing the current apps.
+pub fn template(apps: &[AppEntry]) -> String {
+    let mut out = String::from(
+        "# tuidesk apps, one per line:  Name | icon | command\n\
+         # An empty command opens your shell. \"Find file\" is added when fzf is available.\n\
+         # Delete this file to go back to the defaults.\n\n",
+    );
+    for a in apps.iter().filter(|a| a.name != "Find file") {
+        out.push_str(&format!("{} | {} | {}\n", a.name, a.glyph, a.cmd.join(" ")));
+    }
+    out
+}

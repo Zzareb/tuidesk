@@ -1,16 +1,23 @@
 //! tuidesk — a small desktop environment for the terminal.
 //!
 //! Glass windows running real programs in ptys, a dock, a fuzzy launcher,
-//! snapping and tiling, a clock widget and Catppuccin themes.
+//! snapping and tiling, a clock widget and Catppuccin themes, plus a tiling
+//! mode with splits, layouts and tabs.
 
 mod apps;
 mod draw;
+mod find;
 mod fonts;
+mod syntax;
 mod term;
 mod theme;
+mod tiles;
+mod tools;
+mod view;
+mod widgets;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io,
     sync::mpsc,
     time::{Duration, Instant},
@@ -35,6 +42,8 @@ use apps::{load_apps, AppEntry};
 use draw::*;
 use term::{inner_of, key_bytes, Win};
 use theme::{c, icon, lerp, th, Rgb, THEMES, WALLPAPERS};
+use tiles::{Dir, Node, Tab, LAYOUTS};
+use widgets::Widget;
 
 const MIN_W: u16 = 20;
 const MIN_H: u16 = 5;
@@ -55,6 +64,41 @@ enum Action {
     Tile,
     Help,
     Quit,
+    Mode,         // desktop <-> tiling
+    Layout(usize), // tiling presets
+    Split(bool),  // new terminal beside (true) or below
+    NewTab,
+    AddWidget(widgets::Kind),
+    OpenFile(String),         // path relative to the finder's root
+    EditConfig(&'static str), // settings.conf or apps.conf
+}
+
+/// How the find bar opens what you pick.
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    Edit,   // Enter
+    View,   // Alt+Enter: read-only viewer
+    NewTab, // Ctrl+T
+}
+
+/// Sections of the find bar, in the order they are shown.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Group {
+    Apps,
+    Windows,
+    Files,
+    Settings,
+}
+
+impl Group {
+    fn title(self) -> &'static str {
+        match self {
+            Group::Apps => "Apps",
+            Group::Windows => "Windows",
+            Group::Files => "Files",
+            Group::Settings => "Actions & settings",
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -65,6 +109,7 @@ struct Item {
     keywords: String,
     accent: Rgb,
     action: Action,
+    group: Group,
 }
 
 struct Menu {
@@ -110,6 +155,9 @@ struct Hits {
     menu_rows: Vec<(Rect, usize)>, // index into the filtered list
     tasks: Vec<(Rect, usize)>,     // window id
     icons: Vec<(Rect, usize)>,     // app index
+    tab_pills: Vec<(Rect, usize)>, // tab index
+    new_tab: Rect,
+    layout: Rect,
 }
 
 struct Desk {
@@ -129,10 +177,24 @@ struct Desk {
     next_id: usize,
     quit: bool,
     hits: Hits,
+    finder: find::Finder,
+    open_as: How,
+    preview: Option<(String, String, Vec<syntax::Line>)>, // file, language, lines
+    // tiling mode
+    tiling: bool,
+    widgets: Vec<Widget>, // clock and system panes
+    tabs: Vec<Tab>,
+    tab: usize,
+    floats: HashMap<usize, Rect>, // where each window floats on the desktop
+    split_next: Option<bool>,     // how the next new pane splits; None follows the layout
+    panes: Vec<(usize, Rect)>,    // the current tab's layout
+    dividers: Vec<tiles::Divider>,
+    resizing: Option<(Vec<bool>, Rect, bool)>, // divider being dragged
 }
 
 impl Desk {
     fn new(area: Rect, tx: mpsc::Sender<()>) -> Self {
+        let finder = find::Finder::new(tx.clone());
         let mut d = Desk {
             apps: load_apps(),
             wins: Vec::new(),
@@ -150,16 +212,40 @@ impl Desk {
             next_id: 0,
             quit: false,
             hits: Hits::default(),
+            finder,
+            open_as: How::Edit,
+            preview: None,
+            tiling: false,
+            widgets: Vec::new(),
+            tabs: vec![Tab::default()],
+            tab: 0,
+            floats: HashMap::new(),
+            split_next: None,
+            panes: Vec::new(),
+            dividers: Vec::new(),
+            resizing: None,
         };
         d.toast_for("Alt+Space  search    Alt+/  shortcuts", Duration::from_secs(6));
+        if theme::tiling() {
+            d.switch_mode(true);
+        }
         d
     }
 
+    /// The space for windows: above the dock, or below the tiling bar.
     fn desktop(&self) -> Rect {
-        Rect { height: self.area.height.saturating_sub(DOCK_H), ..self.area }
+        if self.tiling {
+            Rect { y: self.area.y + 1, height: self.area.height.saturating_sub(1), ..self.area }
+        } else {
+            Rect { height: self.area.height.saturating_sub(DOCK_H), ..self.area }
+        }
     }
 
     fn focused(&self) -> Option<usize> {
+        if self.tiling {
+            let id = self.tabs[self.tab].focus?;
+            return self.wins.iter().position(|w| w.id == id);
+        }
         self.wins.iter().rposition(|w| !w.minimized)
     }
 
@@ -185,23 +271,336 @@ impl Desk {
 
     // --------------------------------------------------------- windows --
 
-    fn spawn(&mut self, app: AppEntry) {
-        self.menu = None;
-        let d = self.desktop();
+    /// Where window number `n` floats when it has no place yet: cascaded.
+    fn float_rect(&self, n: usize) -> Rect {
+        let d = Rect { height: self.area.height.saturating_sub(DOCK_H), ..self.area };
         let (w, h) = (88.min(d.width), 26.min(d.height));
-        let off = (self.next_id % 8) as u16;
+        let off = (n % 8) as u16;
         let x = (6 + off * 3).min(d.width.saturating_sub(w));
         let y = (1 + off).min(d.height.saturating_sub(h));
-        match Win::spawn(&app, Rect::new(x, y, w, h), self.next_id, self.tx.clone()) {
+        Rect::new(x, y, w, h)
+    }
+
+    fn spawn(&mut self, app: AppEntry) {
+        self.menu = None;
+        let rect = if self.tiling {
+            self.panes.iter().find(|(id, _)| Some(*id) == self.tabs[self.tab].focus).map_or(self.desktop(), |p| p.1)
+        } else {
+            self.float_rect(self.next_id)
+        };
+        match Win::spawn(&app, rect, self.next_id, self.tx.clone()) {
             Ok(win) => {
+                let id = win.id;
                 self.next_id += 1;
                 self.wins.push(win);
+                if self.tiling {
+                    let side = self.split_next.take();
+                    self.add_pane(id, side);
+                }
             }
             Err(e) => self.toast(format!("{}: {e}", app.name)),
         }
+        self.split_next = None;
+    }
+
+    // ---------------------------------------------------------- tiling --
+
+    /// Switch between the desktop and tiling mode, keeping every app running.
+    fn switch_mode(&mut self, tiling: bool) {
+        if tiling == self.tiling {
+            return;
+        }
+        self.drag = None;
+        self.snap = None;
+        self.captured = None;
+        self.resizing = None;
+        if tiling {
+            let top = self.focused().map(|i| self.wins[i].id);
+            for w in &mut self.wins {
+                self.floats.insert(w.id, w.restore.take().unwrap_or(w.rect));
+                w.minimized = false;
+            }
+            self.tiling = true;
+            let placed: HashSet<usize> = self.tabs.iter().flat_map(Tab::leaves).collect();
+            let mut new: Vec<usize> = self.wins.iter().map(|w| w.id).filter(|id| !placed.contains(id)).collect();
+            // the window that was on top becomes the main pane
+            if let Some(pos) = top.and_then(|t| new.iter().position(|&id| id == t)) {
+                let id = new.remove(pos);
+                new.insert(0, id);
+            }
+            let tab = &mut self.tabs[self.tab];
+            if tab.root.is_none() && !new.is_empty() {
+                tab.root = tiles::preset(tab.layout.unwrap_or(0), &new);
+                tab.focus = new.first().copied();
+            } else {
+                for id in new {
+                    self.add_pane(id, None);
+                }
+            }
+            if self.wins.is_empty() {
+                self.spawn(AppEntry::terminal());
+            }
+            self.relayout();
+        } else {
+            let top = self.focused().map(|i| self.wins[i].id);
+            self.tiling = false;
+            for n in 0..self.wins.len() {
+                let id = self.wins[n].id;
+                let r = self.floats.remove(&id).unwrap_or_else(|| self.float_rect(id));
+                self.wins[n].set_rect(r);
+            }
+            if let Some(i) = top.and_then(|t| self.wins.iter().position(|w| w.id == t)) {
+                self.raise(i);
+            }
+            self.set_area(self.area);
+        }
+    }
+
+    /// Put window `id` in the current tab, next to the focused pane:
+    /// `side` splits it side by side or stacked, None follows the layout.
+    fn add_pane(&mut self, id: usize, side: Option<bool>) {
+        let focus_rect = self.panes.iter().find(|(p, _)| Some(*p) == self.tabs[self.tab].focus).map(|p| p.1);
+        let tab = &mut self.tabs[self.tab];
+        tab.zoom = false;
+        if side.is_some() {
+            tab.layout = None; // an explicit split shapes the tree by hand
+        }
+        if let (Some(kind), Some(_)) = (tab.layout, &tab.root) {
+            // presets keep their shape: the new pane joins the stack
+            let mut ids = tab.leaves();
+            ids.push(id);
+            tab.root = tiles::preset(kind, &ids);
+        } else if let Some(root) = &mut tab.root {
+            let at = tab.focus.filter(|f| root.contains(*f)).unwrap_or_else(|| root.leaves()[0]);
+            // split along the longer side; a cell is about twice as tall as wide
+            let side = side.unwrap_or_else(|| focus_rect.is_none_or(|r| r.width >= r.height * 2));
+            root.split(at, id, side);
+        } else {
+            tab.root = Some(Node::Leaf(id));
+        }
+        tab.focus = Some(id);
+        self.relayout();
+    }
+
+    fn close_pane(&mut self, id: usize) {
+        self.wins.retain(|w| w.id != id);
+        self.widgets.retain(|w| w.id != id);
+        self.sync_tiles();
+    }
+
+    fn add_widget(&mut self, kind: widgets::Kind) {
+        self.menu = None;
+        let id = self.next_id;
+        self.next_id += 1;
+        self.widgets.push(Widget { id, kind });
+        self.add_pane(id, None);
+    }
+
+    /// Icon and name of a pane: an app window or a widget.
+    fn pane_name(&self, id: usize) -> Option<(String, String)> {
+        if let Some(w) = self.wins.iter().find(|w| w.id == id) {
+            return Some((w.icon().to_string(), w.name.clone()));
+        }
+        self.widgets.iter().find(|w| w.id == id).map(|w| (w.kind.icon().to_string(), w.kind.name().to_string()))
+    }
+
+    /// Drop closed windows from the tabs and empty tabs, then lay out again.
+    fn sync_tiles(&mut self) {
+        let live: HashSet<usize> = self.wins.iter().map(|w| w.id).chain(self.widgets.iter().map(|w| w.id)).collect();
+        for tab in &mut self.tabs {
+            tab.retain(&live);
+        }
+        if self.tabs.len() > 1 {
+            let mut i = 0;
+            while i < self.tabs.len() && self.tabs.len() > 1 {
+                if self.tabs[i].root.is_none() {
+                    self.tabs.remove(i);
+                    if self.tab > i || self.tab == self.tabs.len() {
+                        self.tab = self.tab.saturating_sub(1);
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        self.relayout();
+    }
+
+    fn relayout(&mut self) {
+        let d = self.desktop();
+        self.panes.clear();
+        self.dividers.clear();
+        let tab = &self.tabs[self.tab];
+        match (&tab.root, tab.focus) {
+            (Some(_), Some(f)) if tab.zoom => self.panes.push((f, d)),
+            (Some(root), _) => root.layout(d, &mut self.panes, &mut self.dividers, &mut Vec::new()),
+            _ => {}
+        }
+        for &(id, r) in &self.panes {
+            if let Some(w) = self.wins.iter_mut().find(|w| w.id == id) {
+                if w.rect != r {
+                    w.set_rect(r);
+                }
+            }
+        }
+    }
+
+    fn focus_pane(&mut self, id: usize) {
+        if let Some(ti) = self.tabs.iter().position(|t| t.leaves().contains(&id)) {
+            self.tab = ti;
+            let tab = &mut self.tabs[ti];
+            if tab.zoom && tab.focus != Some(id) {
+                tab.zoom = false;
+            }
+            tab.focus = Some(id);
+            self.urgent.remove(&id);
+            self.relayout();
+        }
+    }
+
+    fn focus_dir(&mut self, dir: Dir) {
+        let Some(f) = self.tabs[self.tab].focus else { return };
+        if let Some(id) = tiles::neighbour(&self.panes, f, dir) {
+            self.focus_pane(id);
+        }
+    }
+
+    fn swap_dir(&mut self, dir: Dir) {
+        let Some(f) = self.tabs[self.tab].focus else { return };
+        if let Some(other) = tiles::neighbour(&self.panes, f, dir) {
+            if let Some(root) = &mut self.tabs[self.tab].root {
+                root.swap(f, other);
+            }
+            self.relayout();
+        }
+    }
+
+    fn nudge(&mut self, dir: Dir) {
+        let tab = &mut self.tabs[self.tab];
+        let (Some(f), Some(root)) = (tab.focus, &mut tab.root) else { return };
+        let (side, delta) = match dir {
+            Dir::Left => (true, -0.05),
+            Dir::Right => (true, 0.05),
+            Dir::Up => (false, -0.05),
+            Dir::Down => (false, 0.05),
+        };
+        if root.nudge(f, side, delta) {
+            tab.layout = None;
+            self.relayout();
+        }
+    }
+
+    fn set_layout(&mut self, kind: usize) {
+        let tab = &mut self.tabs[self.tab];
+        let mut ids = tab.leaves();
+        // the focused pane becomes the main one
+        if let Some(pos) = tab.focus.and_then(|f| ids.iter().position(|&id| id == f)) {
+            let id = ids.remove(pos);
+            ids.insert(0, id);
+        }
+        tab.layout = Some(kind % LAYOUTS.len());
+        tab.zoom = false;
+        tab.root = tiles::preset(kind, &ids);
+        self.relayout();
+        self.toast(format!("{}  {} layout", icon("◫", "\u{f009}"), LAYOUTS[kind % LAYOUTS.len()]));
+    }
+
+    fn new_tab(&mut self) {
+        self.new_tab_with(AppEntry::terminal());
+    }
+
+    fn new_tab_with(&mut self, app: AppEntry) {
+        self.tabs.push(Tab::default());
+        self.tab = self.tabs.len() - 1;
+        self.relayout();
+        self.spawn(app);
+    }
+
+    fn go_tab(&mut self, i: usize) {
+        if i < self.tabs.len() {
+            self.tab = i;
+            if let Some(f) = self.tabs[i].focus {
+                self.urgent.remove(&f);
+            }
+            self.relayout();
+        }
+    }
+
+    /// Alt+key in tiling mode. Returns false for keys it leaves to the app.
+    fn tile_key(&mut self, k: &KeyEvent) -> bool {
+        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+        let vim = |ch: char| match ch.to_ascii_lowercase() {
+            'h' => Some(Dir::Left),
+            'j' => Some(Dir::Down),
+            'k' => Some(Dir::Up),
+            'l' => Some(Dir::Right),
+            _ => None,
+        };
+        match k.code {
+            KeyCode::Char(' ') | KeyCode::Char('s') => self.open_menu(""),
+            KeyCode::Char('/') | KeyCode::Char('?') => self.help = true,
+            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('d') => self.run(Action::Mode),
+            KeyCode::Char('t') => self.spawn(AppEntry::terminal()),
+            KeyCode::Char('\\') | KeyCode::Char('|') => self.run(Action::Split(true)),
+            KeyCode::Char('-') | KeyCode::Char('_') => self.run(Action::Split(false)),
+            KeyCode::Enter | KeyCode::Char('z') => {
+                let tab = &mut self.tabs[self.tab];
+                tab.zoom = !tab.zoom && tab.focus.is_some();
+                self.relayout();
+            }
+            KeyCode::Char('w') => self.close_focused(),
+            KeyCode::Char('n') | KeyCode::Tab => {
+                let ids = self.tabs[self.tab].leaves();
+                if let Some(pos) = self.tabs[self.tab].focus.and_then(|f| ids.iter().position(|&id| id == f)) {
+                    self.focus_pane(ids[(pos + 1) % ids.len()]);
+                }
+            }
+            KeyCode::Char('r') => self.set_layout(self.tabs[self.tab].layout.map_or(0, |l| l + 1)),
+            KeyCode::Char('R') => self.set_layout(self.tabs[self.tab].layout.map_or(0, |l| l + LAYOUTS.len() - 1)),
+            KeyCode::Char('=') => {
+                if let Some(root) = &mut self.tabs[self.tab].root {
+                    root.even();
+                }
+                self.relayout();
+            }
+            KeyCode::Char('c') => self.new_tab(),
+            KeyCode::Char('[') => self.go_tab((self.tab + self.tabs.len() - 1) % self.tabs.len()),
+            KeyCode::Char(']') => self.go_tab((self.tab + 1) % self.tabs.len()),
+            KeyCode::Char(ch @ '1'..='9') => self.go_tab(ch as usize - '1' as usize),
+            KeyCode::Char(ch) if vim(ch).is_some() => {
+                let dir = vim(ch).unwrap();
+                if shift || ch.is_ascii_uppercase() {
+                    self.swap_dir(dir);
+                } else {
+                    self.focus_dir(dir);
+                }
+            }
+            KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down => {
+                let dir = match k.code {
+                    KeyCode::Left => Dir::Left,
+                    KeyCode::Right => Dir::Right,
+                    KeyCode::Up => Dir::Up,
+                    _ => Dir::Down,
+                };
+                if shift {
+                    self.nudge(dir);
+                } else {
+                    self.focus_dir(dir);
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn close_focused(&mut self) {
+        if self.tiling {
+            if let Some(id) = self.tabs[self.tab].focus {
+                self.close_pane(id);
+            }
+            return;
+        }
         if let Some(i) = self.focused() {
             self.wins.remove(i);
         }
@@ -300,6 +699,10 @@ impl Desk {
 
     fn set_area(&mut self, area: Rect) {
         self.area = area;
+        if self.tiling {
+            self.relayout();
+            return;
+        }
         let d = self.desktop();
         for w in &mut self.wins {
             let mut r = w.rect;
@@ -315,6 +718,7 @@ impl Desk {
 
     fn open_menu(&mut self, query: &str) {
         self.menu = Some(Menu { query: query.into(), sel: 0, scroll: 0, opened: Instant::now() });
+        self.finder.refresh();
     }
 
     fn all_items(&self) -> Vec<Item> {
@@ -328,9 +732,10 @@ impl Desk {
                 glyph: a.icon().to_string(),
                 label: a.name.clone(),
                 hint: "app".into(),
-                keywords: a.cmd.join(" "),
+                keywords: app_keywords(a),
                 accent: acc[i % acc.len()],
                 action: Action::Launch(i),
+                group: Group::Apps,
             })
             .collect();
         for w in &self.wins {
@@ -341,34 +746,58 @@ impl Desk {
                 keywords: w.title(),
                 accent: t.sky,
                 action: Action::Focus(w.id),
+                group: Group::Windows,
             });
         }
         let mut add = |glyph: &str, label: String, hint: &str, keywords: &str, accent: Rgb, action: Action| {
-            items.push(Item { glyph: glyph.into(), label, hint: hint.into(), keywords: keywords.into(), accent, action });
+            items.push(Item { glyph: glyph.into(), label, hint: hint.into(), keywords: keywords.into(), accent, action, group: Group::Settings });
         };
-        add(icon("⊞", "\u{f00a}"), "Tile windows".into(), "Alt+G", "grid arrange layout", t.green, Action::Tile);
+        if self.tiling {
+            add(icon("◫", "\u{f0db}"), "Split side by side".into(), "Alt+\\", "pane vertical new terminal", t.green, Action::Split(true));
+            add(icon("◫", "\u{f0db}"), "Split stacked".into(), "Alt+-", "pane horizontal new terminal", t.green, Action::Split(false));
+            add(icon("+", "\u{f067}"), "New tab".into(), "Alt+C", "workspace", t.teal, Action::NewTab);
+            for kind in widgets::Kind::ALL {
+                let words = "widget pane time date cpu memory ram load uptime system monitor";
+                add(kind.icon(), format!("{} widget", kind.name()), "widget", words, t.lavender, Action::AddWidget(kind));
+            }
+            let current = self.tabs[self.tab].layout;
+            for (i, name) in LAYOUTS.iter().enumerate() {
+                if Some(i) != current {
+                    add(icon("⊞", "\u{f009}"), format!("Layout: {name}"), "layout", "arrange tile", t.sapphire, Action::Layout(i));
+                }
+            }
+            add(icon("◩", "\u{f108}"), "Desktop mode".into(), "Alt+D", "floating windows wallpaper", t.peach, Action::Mode);
+        } else {
+            add(icon("⊞", "\u{f00a}"), "Tile windows".into(), "Alt+G", "grid arrange layout", t.green, Action::Tile);
+            add(icon("◫", "\u{f0db}"), "Tiling mode".into(), "Alt+D", "terminal split panes tabs layouts tmux", t.peach, Action::Mode);
+        }
         for (i, flavour) in THEMES.iter().enumerate() {
             if i != theme::theme_index() {
                 add(icon("◕", "\u{e22b}"), format!("Theme: {}", flavour.name), "theme", "catppuccin colours colors flavour", flavour.mauve, Action::Theme(i));
             }
         }
         for (i, wp) in WALLPAPERS.iter().enumerate() {
-            if i != theme::wallpaper() {
+            if i != theme::wallpaper() && !self.tiling {
                 add(icon("◩", "\u{f03e}"), format!("Wallpaper: {wp}"), "wallpaper", "background desktop", t.peach, Action::Wallpaper(i));
             }
         }
-        let widget = if theme::widget() { "Hide clock widget" } else { "Show clock widget" };
-        add(icon("◔", "\u{f017}"), widget.into(), "widget", "time date system", t.lavender, Action::Widget);
+        if !self.tiling {
+            let widget = if theme::widget() { "Hide clock widget" } else { "Show clock widget" };
+            add(icon("◔", "\u{f017}"), widget.into(), "widget", "time date system", t.lavender, Action::Widget);
+        }
         let caps = if theme::round_caps() { "Plain font mode" } else { "Nerd Font mode (icons, round ends)" };
         add(icon("◉", "\u{f031}"), caps.into(), "font", "jetbrains mono nerd font icons pills", t.flamingo, Action::RoundCaps);
+        add(icon("≡", "\u{f013}"), "Edit settings".into(), "settings.conf", "config preferences file", t.overlay2, Action::EditConfig("settings.conf"));
+        add(icon("≡", "\u{f013}"), "Edit apps".into(), "apps.conf", "config launcher programs file", t.overlay2, Action::EditConfig("apps.conf"));
         add(icon("?", "\u{f11c}"), "Keyboard shortcuts".into(), "Alt+/", "help keys", t.blue, Action::Help);
         add(icon("⏻", "\u{f011}"), "Quit tuidesk".into(), "Alt+Q", "exit", t.red, Action::Quit);
         items
     }
 
-    /// Items matching the query, best first, with highlighted positions.
+    /// Items matching the query with highlighted positions, in sections:
+    /// apps, windows, files, then actions and settings.
     fn filtered(&self) -> Vec<(Item, Vec<usize>)> {
-        let q = self.menu.as_ref().map(|m| m.query.as_str()).unwrap_or("");
+        let q = self.menu.as_ref().map(|m| m.query.trim()).unwrap_or("");
         let mut scored: Vec<(i32, usize, Item, Vec<usize>)> = self
             .all_items()
             .into_iter()
@@ -377,31 +806,101 @@ impl Desk {
                 if let Some((s, idx)) = fuzzy(q, &it.label) {
                     Some((s, order, it, idx))
                 } else {
-                    fuzzy(q, &it.keywords).map(|(s, _)| (s - 15, order, it, Vec::new()))
+                    // keywords count only as words starting with the query:
+                    // fuzzy letters across them match far too much
+                    let ql = q.to_lowercase();
+                    let hit = !ql.is_empty() && it.keywords.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&ql));
+                    (hit || q.is_empty()).then(|| (-15, order, it, Vec::new()))
                 }
             })
             .collect();
-        if !q.is_empty() {
-            scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        if q.is_empty() {
+            return scored.into_iter().map(|(_, _, it, idx)| (it, idx)).collect();
         }
-        scored.into_iter().map(|(_, _, it, idx)| (it, idx)).collect()
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        // files, ranked by fzf
+        let t = th();
+        for (rank, rel) in self.finder.results().into_iter().enumerate() {
+            let (dir, name) = rel.rsplit_once('/').map_or(("~", rel.as_str()), |(d, n)| (d, n));
+            let idx = fuzzy(q, name).map(|m| m.1).unwrap_or_default();
+            let item = Item {
+                glyph: file_icon(name).to_string(),
+                label: name.to_string(),
+                hint: if dir == "~" { "~".into() } else { format!("~/{dir}") },
+                keywords: rel.clone(),
+                accent: t.overlay2,
+                action: Action::OpenFile(rel.clone()),
+                group: Group::Files,
+            };
+            scored.push((0, 10_000 + rank, item, idx));
+        }
+        let cap = |g: Group| match g {
+            Group::Apps | Group::Windows => 5,
+            Group::Files => find::MAX_RESULTS,
+            Group::Settings => 6,
+        };
+        let mut out: Vec<(Item, Vec<usize>)> = Vec::new();
+        for g in [Group::Apps, Group::Windows, Group::Files, Group::Settings] {
+            out.extend(scored.iter().filter(|e| e.2.group == g).take(cap(g)).map(|(_, _, it, idx)| (it.clone(), idx.clone())));
+        }
+        out
+    }
+
+    /// Open a file in the editor or the viewer, here or in a new tab.
+    fn open_file(&mut self, path: std::path::PathBuf, how: How) {
+        let name = path.file_name().map_or("file".into(), |n| n.to_string_lossy().into_owned());
+        let file = path.to_string_lossy().into_owned();
+        let cmd = if how == How::View {
+            let exe = std::env::current_exe().map_or("tuidesk".into(), |e| e.to_string_lossy().into_owned());
+            vec![exe, "view".into(), file.clone()]
+        } else {
+            editor_command(&file)
+        };
+        let app = AppEntry { name, glyph: file_icon(&file).into(), nerd: icon("≡", "\u{f15c}").into(), cmd };
+        if how == How::NewTab && self.tiling {
+            self.new_tab_with(app);
+        } else {
+            self.spawn(app);
+        }
     }
 
     fn run(&mut self, action: Action) {
         self.menu = None;
+        let how = std::mem::replace(&mut self.open_as, How::Edit);
         match action {
             Action::Launch(i) => {
                 if let Some(app) = self.apps.get(i).cloned() {
-                    self.spawn(app);
+                    if how == How::NewTab && self.tiling {
+                        self.new_tab_with(app);
+                    } else {
+                        self.spawn(app);
+                    }
+                }
+            }
+            Action::OpenFile(rel) => {
+                let path = self.finder.path(&rel);
+                self.open_file(path, how);
+            }
+            Action::EditConfig(name) => {
+                if let Some(dir) = apps::config_dir() {
+                    let path = dir.join(name);
+                    if name == "apps.conf" && !path.exists() {
+                        let _ = std::fs::create_dir_all(&dir);
+                        let _ = std::fs::write(&path, apps::template(&self.apps));
+                    }
+                    self.open_file(path, if how == How::View { How::View } else { How::Edit });
                 }
             }
             Action::Focus(id) => {
-                if let Some(i) = self.wins.iter().position(|w| w.id == id) {
+                if self.tiling {
+                    self.focus_pane(id);
+                } else if let Some(i) = self.wins.iter().position(|w| w.id == id) {
                     self.raise(i);
                 }
             }
             Action::Theme(i) => {
                 theme::set_theme(i);
+                let _ = tools::write_micro_theme();
                 self.toast(format!("{}  Catppuccin {}", icon("◕", "\u{e22b}"), th().name));
             }
             Action::Wallpaper(i) => theme::set_wallpaper(i),
@@ -415,6 +914,19 @@ impl Desk {
             Action::Tile => self.tile(),
             Action::Help => self.help = true,
             Action::Quit => self.quit = true,
+            Action::Mode => {
+                let on = !self.tiling;
+                self.switch_mode(on);
+                theme::set_tiling(on, true);
+                self.toast(if on { "Tiling mode    Alt+/  shortcuts    Alt+D  desktop" } else { "Desktop mode    Alt+D  tiling" });
+            }
+            Action::Layout(i) => self.set_layout(i),
+            Action::Split(side) => {
+                self.split_next = Some(side);
+                self.spawn(AppEntry::terminal());
+            }
+            Action::NewTab => self.new_tab(),
+            Action::AddWidget(kind) => self.add_widget(kind),
         }
     }
 
@@ -460,10 +972,20 @@ impl Desk {
                 KeyCode::Char('p') if ctrl => self.menu_move(-1),
                 KeyCode::Char('n') if ctrl => self.menu_move(1),
                 KeyCode::Enter => {
+                    self.open_as = if alt { How::View } else { How::Edit };
                     let sel = self.menu.as_ref().unwrap().sel;
                     if let Some((it, _)) = self.filtered().into_iter().nth(sel) {
                         self.run(it.action);
                     }
+                    self.open_as = How::Edit;
+                }
+                KeyCode::Char('t') if ctrl => {
+                    self.open_as = How::NewTab;
+                    let sel = self.menu.as_ref().unwrap().sel;
+                    if let Some((it, _)) = self.filtered().into_iter().nth(sel) {
+                        self.run(it.action);
+                    }
+                    self.open_as = How::Edit;
                 }
                 KeyCode::Backspace => {
                     let m = self.menu.as_mut().unwrap();
@@ -490,7 +1012,11 @@ impl Desk {
             return;
         }
 
-        if alt {
+        if alt && self.tiling {
+            if self.tile_key(&k) {
+                return;
+            }
+        } else if alt {
             let d = self.desktop();
             let (left, right) = self.halves();
             let mut handled = true;
@@ -515,6 +1041,7 @@ impl Desk {
                     }
                 }
                 KeyCode::Char('g') => self.tile(),
+                KeyCode::Char('d') => self.run(Action::Mode),
                 KeyCode::Char('t') => self.spawn(AppEntry::terminal()),
                 KeyCode::Char('q') => self.quit = true,
                 KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down => {
@@ -545,6 +1072,9 @@ impl Desk {
             }
         }
 
+        if self.tiling && self.focused().is_none() && self.tabs[self.tab].focus.is_some() {
+            return; // a widget pane has focus: nothing to type into
+        }
         match self.focused() {
             Some(i) => {
                 let app_cursor = self.wins[i].parser.lock().unwrap().screen().application_cursor();
@@ -612,6 +1142,10 @@ impl Desk {
             self.menu_mouse(&m, p);
             return;
         }
+        if self.tiling {
+            self.tile_mouse(m, p);
+            return;
+        }
 
         // Topmost window under the pointer. Shift bypasses the app.
         let under = self.wins.iter().rposition(|w| !w.minimized && w.rect.contains(p));
@@ -649,20 +1183,110 @@ impl Desk {
                 if let Some(i) = to_app {
                     self.wins[i].mouse(&m, false);
                 } else if let Some(i) = under {
-                    let w = &mut self.wins[i];
-                    let (alt_screen, app_cursor) = {
-                        let p = w.parser.lock().unwrap();
-                        (p.screen().alternate_screen(), p.screen().application_cursor())
+                    scroll_keys(&mut self.wins[i], &m);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn tile_mouse(&mut self, m: MouseEvent, p: Position) {
+        // dragging a border between panes
+        if let Some((path, area, side)) = &self.resizing {
+            match m.kind {
+                MouseEventKind::Drag(_) => {
+                    let ratio = if *side {
+                        (p.x.saturating_sub(area.x)) as f32 / area.width.max(1) as f32
+                    } else {
+                        (p.y.saturating_sub(area.y)) as f32 / area.height.max(1) as f32
                     };
-                    if alt_screen {
-                        let up = matches!(m.kind, MouseEventKind::ScrollUp);
-                        let seq: &[u8] = match (up, app_cursor) {
-                            (true, true) => b"\x1bOA",
-                            (true, false) => b"\x1b[A",
-                            (false, true) => b"\x1bOB",
-                            (false, false) => b"\x1b[B",
-                        };
-                        w.send(&seq.repeat(3));
+                    let tab = &mut self.tabs[self.tab];
+                    if let Some(Node::Split { ratio: r, .. }) = tab.root.as_mut().and_then(|n| n.at_path(path)) {
+                        *r = ratio.clamp(0.1, 0.9);
+                    }
+                    tab.layout = None;
+                    self.relayout();
+                }
+                MouseEventKind::Up(_) => self.resizing = None,
+                _ => {}
+            }
+            return;
+        }
+
+        let pane = self.panes.iter().find(|(_, r)| r.contains(p)).copied();
+        let to_app = pane.filter(|&(id, r)| {
+            !m.modifiers.contains(KeyModifiers::SHIFT)
+                && inner_of(r).contains(p)
+                && self.wins.iter().any(|w| w.id == id && w.wants_mouse())
+        });
+        match m.kind {
+            MouseEventKind::Down(btn) => {
+                if btn == MouseButton::Left && p.y == self.area.y {
+                    if self.hits.start.contains(p) {
+                        self.open_menu("");
+                    } else if let Some(&(_, i)) = self.hits.tab_pills.iter().find(|(r, _)| r.contains(p)) {
+                        self.go_tab(i);
+                    } else if self.hits.new_tab.contains(p) {
+                        self.new_tab();
+                    } else if self.hits.layout.contains(p) {
+                        self.set_layout(self.tabs[self.tab].layout.map_or(0, |l| l + 1));
+                    }
+                    return;
+                }
+                let Some((id, r)) = pane else { return };
+                self.focus_pane(id);
+                if btn == MouseButton::Left && p.y == r.y {
+                    match title_button(r, p) {
+                        Some(0) => self.run(Action::Split(r.width >= r.height * 2)),
+                        Some(1) => {
+                            let tab = &mut self.tabs[self.tab];
+                            tab.zoom = !tab.zoom;
+                            self.relayout();
+                        }
+                        Some(_) => self.close_pane(id),
+                        None => {
+                            let double = self.last_click.is_some_and(|(t, last)| last == id && t.elapsed() < DOUBLE_CLICK);
+                            self.last_click = if double { None } else { Some((Instant::now(), id)) };
+                            if double {
+                                let tab = &mut self.tabs[self.tab];
+                                tab.zoom = !tab.zoom;
+                                self.relayout();
+                            } else if let Some(d) = self.dividers.iter().find(|d| d.hit.contains(p)) {
+                                self.resizing = Some((d.path.clone(), d.area, d.side));
+                            }
+                        }
+                    }
+                    return;
+                }
+                if btn == MouseButton::Left && !inner_of(r).contains(p) {
+                    if let Some(d) = self.dividers.iter().find(|d| d.hit.contains(p)) {
+                        self.resizing = Some((d.path.clone(), d.area, d.side));
+                    }
+                    return;
+                }
+                if to_app.is_some() {
+                    if let Some(w) = self.wins.iter_mut().find(|w| w.id == id) {
+                        if w.mouse(&m, false) {
+                            self.captured = Some(id);
+                        }
+                    }
+                }
+            }
+            MouseEventKind::Moved => {
+                if let Some((id, _)) = to_app.filter(|(id, _)| Some(*id) == self.tabs[self.tab].focus) {
+                    if let Some(w) = self.wins.iter_mut().find(|w| w.id == id) {
+                        w.mouse(&m, false);
+                    }
+                }
+            }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                if let Some((id, _)) = pane {
+                    if let Some(w) = self.wins.iter_mut().find(|w| w.id == id) {
+                        if to_app.is_some() {
+                            w.mouse(&m, false);
+                        } else {
+                            scroll_keys(w, &m);
+                        }
                     }
                 }
             }
@@ -783,7 +1407,17 @@ impl Desk {
     // ----------------------------------------------------------- render --
 
     fn render(&mut self, f: &mut Frame) {
-        self.area = f.area();
+        if f.area() != self.area {
+            self.set_area(f.area());
+        }
+        if self.tiling {
+            self.sync_tiles();
+            let focus = self.focused();
+            let buf = f.buffer_mut();
+            self.draw_tiles(buf, focus);
+            self.draw_overlays(f, focus);
+            return;
+        }
         let d = self.desktop();
         let t = th();
         let buf = f.buffer_mut();
@@ -826,11 +1460,17 @@ impl Desk {
         for (i, w) in self.wins.iter().enumerate() {
             if !w.minimized {
                 let hover = if self.menu.is_none() { self.hover } else { None };
-                draw_window(buf, w, Some(i) == focus, d, hover);
+                draw_window(buf, w, Some(i) == focus, d, hover, false);
             }
         }
 
         self.draw_dock(buf);
+        self.draw_overlays(f, focus);
+    }
+
+    /// Toast, launcher or help, and the focused app's cursor.
+    fn draw_overlays(&mut self, f: &mut Frame, focus: Option<usize>) {
+        let buf = f.buffer_mut();
         self.draw_toast(buf);
         if self.menu.is_some() {
             self.draw_menu(buf);
@@ -848,6 +1488,108 @@ impl Desk {
                 }
             }
         }
+    }
+
+    fn draw_tiles(&mut self, buf: &mut Buffer, focus: Option<usize>) {
+        let t = th();
+        let a = self.area;
+        let d = self.desktop();
+        for y in a.top()..a.bottom() {
+            for x in a.left()..a.right() {
+                if let Some(cell) = buf.cell_mut(Position::new(x, y)) {
+                    cell.set_symbol(" ").set_bg(c(t.crust));
+                }
+            }
+        }
+        self.draw_bar(buf);
+        let hover = if self.menu.is_none() { self.hover } else { None };
+        let focus_id = focus.map(|i| self.wins[i].id);
+        let focus_id = focus_id.or(self.tabs[self.tab].focus);
+        for &(id, r) in &self.panes {
+            if let Some(w) = self.wins.iter().find(|w| w.id == id) {
+                draw_window(buf, w, Some(id) == focus_id, d, hover, true);
+            } else if let Some(w) = self.widgets.iter().find(|w| w.id == id) {
+                widgets::draw(buf, w, r, Some(id) == focus_id, hover);
+            }
+        }
+        if self.panes.is_empty() {
+            let lines = [("No panes here", t.text), ("Alt+T  new terminal     Alt+Space  search", t.overlay1)];
+            for (i, (text, col)) in lines.iter().enumerate() {
+                let x = d.x + d.width.saturating_sub(width(text)) / 2;
+                put(buf, x, d.y + d.height / 2 + i as u16 * 2, text, Style::new().fg(c(*col)));
+            }
+        }
+    }
+
+    /// Tiling mode's top bar: launcher, tabs, layout and clock.
+    fn draw_bar(&mut self, buf: &mut Buffer) {
+        let t = th();
+        let a = self.area;
+        let y = a.y;
+        for x in a.left()..a.right() {
+            if let Some(cell) = buf.cell_mut(Position::new(x, y)) {
+                cell.set_symbol(" ").set_bg(c(t.mantle));
+            }
+        }
+        let open = self.menu.is_some();
+        let start = Rect::new(a.x + 1, y, 5, 1);
+        let (sfg, sbg) = if open { (t.crust, t.mauve) } else if self.hovered(start) { (t.mauve, t.surface1) } else { (t.mauve, t.surface0) };
+        self.hits.start = pill(buf, a.x + 1, y, " ◆ ", sfg, sbg, true);
+
+        // right side: layout and clock
+        let now = Local::now();
+        let time = now.format("%H:%M").to_string();
+        let date = now.format("%a %d %b").to_string();
+        let tab = &self.tabs[self.tab];
+        let n = tab.leaves().len();
+        let layout = if tab.zoom {
+            "Zoom".to_string()
+        } else {
+            tab.layout.map_or("Custom", |l| LAYOUTS[l]).to_string()
+        };
+        let layout = format!(" {}  {layout} · {n} ", icon("⊞", "\u{f009}"));
+        let right_w = width(&layout) + 2 + 3 + width(&date) + 2 + width(&time) + 1;
+        let rx = a.right().saturating_sub(right_w);
+        let lr = Rect::new(rx, y, width(&layout) + 2, 1);
+        let lbg = if self.hovered(lr) { t.surface1 } else { t.surface0 };
+        self.hits.layout = pill(buf, rx, y, &layout, t.sapphire, lbg, false);
+        let mut x = rx + width(&layout) + 2 + 1;
+        put(buf, x, y, "│", Style::new().fg(c(t.surface1)));
+        x += 2;
+        put(buf, x, y, &date, Style::new().fg(c(t.subtext0)));
+        put(buf, x + width(&date) + 2, y, &time, Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD));
+
+        // tabs
+        self.hits.tab_pills.clear();
+        let mut x = a.x + 8;
+        for (i, tab) in self.tabs.iter().enumerate() {
+            let shown = tab.focus.or_else(|| tab.leaves().first().copied());
+            let label = match shown.and_then(|id| self.pane_name(id)) {
+                Some((glyph, name)) => format!(" {}  {glyph} {} ", i + 1, ellipsize(&name, 12)),
+                None => format!(" {} ", i + 1),
+            };
+            let lw = width(&label) + 2;
+            if x + lw + 6 > rx {
+                break;
+            }
+            let rect = Rect::new(x, y, lw, 1);
+            let urgent = i != self.tab && tab.leaves().iter().any(|id| self.urgent.contains(id));
+            let (fg, bg, bold) = if i == self.tab {
+                (t.crust, t.mauve, true)
+            } else if urgent {
+                (t.crust, t.peach, true)
+            } else if self.hovered(rect) {
+                (t.text, t.surface1, false)
+            } else {
+                (t.subtext0, t.surface0, false)
+            };
+            pill(buf, x, y, &label, fg, bg, bold);
+            self.hits.tab_pills.push((rect, i));
+            x += lw + 1;
+        }
+        let plus = Rect::new(x, y, 5, 1);
+        let pbg = if self.hovered(plus) { t.surface1 } else { t.mantle };
+        self.hits.new_tab = pill(buf, x, y, " + ", t.overlay1, pbg, false);
     }
 
     fn hovered(&self, r: Rect) -> bool {
@@ -933,28 +1675,48 @@ impl Desk {
             return;
         }
         let x = a.x + (a.width - tw) / 2;
-        let y = a.bottom().saturating_sub(DOCK_H + 2);
+        let y = if self.tiling { a.bottom().saturating_sub(3) } else { a.bottom().saturating_sub(DOCK_H + 2) };
         pill(buf, x, y, &text, t.text, t.surface0, false);
     }
 
     fn draw_menu(&mut self, buf: &mut Buffer) {
         let t = th();
+        let query_now = self.menu.as_ref().map(|m| m.query.clone()).unwrap_or_default();
+        self.finder.search(&query_now);
         let items = self.filtered();
         let a = self.area;
         let d = self.desktop();
-        let w = 62.min(a.width.saturating_sub(4));
-        let max_rows = (d.height.saturating_sub(8) as usize).clamp(3, 12);
-        let rows = items.len().clamp(1, max_rows);
+        let searching = !query_now.trim().is_empty();
+        // wide, Spotlight-like, when there is room for a preview
+        let wide = searching && a.width >= 100;
+        let w = if wide { 128.min(a.width.saturating_sub(6)) } else { 62.min(a.width.saturating_sub(4)) };
+        // one display row per item, plus a header row where a section starts
+        let mut lines: Vec<Option<usize>> = Vec::new(); // None = header
+        let mut heads: Vec<Group> = Vec::new();
+        for (i, (it, _)) in items.iter().enumerate() {
+            if searching && (i == 0 || items[i - 1].0.group != it.group) {
+                lines.push(None);
+                heads.push(it.group);
+            }
+            lines.push(Some(i));
+        }
+        let max_rows = (d.height.saturating_sub(8) as usize).clamp(3, if wide { 22 } else { 12 });
+        // the wide panel keeps its height so the preview has room
+        let rows = if wide { max_rows.min(18) } else { lines.len().clamp(1, max_rows) };
         let h = rows as u16 + 6;
         let menu = self.menu.as_mut().unwrap();
         menu.sel = menu.sel.min(items.len().saturating_sub(1));
-        if menu.sel < menu.scroll {
-            menu.scroll = menu.sel;
-        } else if menu.sel >= menu.scroll + rows {
-            menu.scroll = menu.sel + 1 - rows;
+        let sel_line = lines.iter().position(|l| *l == Some(menu.sel)).unwrap_or(0);
+        // keep the section header of the selection in view too
+        let top = if sel_line > 0 && lines[sel_line - 1].is_none() { sel_line - 1 } else { sel_line };
+        if top < menu.scroll {
+            menu.scroll = top;
+        } else if sel_line >= menu.scroll + rows {
+            menu.scroll = sel_line + 1 - rows;
         }
+        menu.scroll = menu.scroll.min(lines.len().saturating_sub(rows));
         let k = ease_out(menu.opened.elapsed().as_secs_f32() * 1000.0 / MENU_MS);
-        let y = (d.height / 6) + ((1.0 - k) * 2.0) as u16;
+        let y = (d.height / 6).min(if wide { d.height / 8 } else { u16::MAX }) + ((1.0 - k) * 2.0) as u16;
         let r = Rect::new(a.x + (a.width - w) / 2, y.min(d.bottom().saturating_sub(h)), w, h.min(d.height));
         self.hits.menu = r;
         let (query, sel, scroll) = (menu.query.clone(), menu.sel, menu.scroll);
@@ -966,23 +1728,48 @@ impl Desk {
         // search field
         put(buf, r.x + 3, r.y + 1, icon("❯", "\u{f002}"), Style::new().fg(c(t.mauve)).add_modifier(Modifier::BOLD));
         if query.is_empty() {
-            put(buf, r.x + 7, r.y + 1, "Search apps, windows and settings…", Style::new().fg(c(t.overlay0)));
+            put(buf, r.x + 7, r.y + 1, "Search apps, files, windows and settings…", Style::new().fg(c(t.overlay0)));
         } else {
             put(buf, r.x + 6, r.y + 1, &query, Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD));
         }
         put(buf, r.x + 6 + width(&query), r.y + 1, "▏", Style::new().fg(c(t.rosewater)));
+        if searching {
+            let note = if self.finder.indexing() {
+                format!("indexing… {} files", self.finder.file_count())
+            } else {
+                format!("{} files", self.finder.file_count())
+            };
+            put(buf, r.right() - 3 - width(&note), r.y + 1, &note, Style::new().fg(c(t.overlay0)));
+        }
         put(buf, r.x + 1, r.y + 2, &"─".repeat(r.width as usize - 2), Style::new().fg(c(t.surface1)));
 
-        // results
+        // list on the left, preview on the right
+        let list_w = if wide { (r.width * 2 / 5).max(40) } else { r.width - 2 };
         self.hits.menu_rows.clear();
         if items.is_empty() {
-            put(buf, r.x + 7, r.y + 3, "No matches", Style::new().fg(c(t.overlay1)).add_modifier(Modifier::ITALIC));
+            let msg = if self.finder.indexing() { "Looking…" } else { "No matches" };
+            put(buf, r.x + 7, r.y + 3, msg, Style::new().fg(c(t.overlay1)).add_modifier(Modifier::ITALIC));
         }
-        for (row, (it, matched)) in items.iter().enumerate().skip(scroll).take(rows) {
-            let ry = r.y + 3 + (row - scroll) as u16;
-            let line = Rect::new(r.x + 1, ry, r.width - 2, 1);
-            self.hits.menu_rows.push((line, row));
-            let selected = row == sel;
+        let mut head = heads.iter();
+        for (li, entry) in lines.iter().enumerate() {
+            let Some(row) = entry else {
+                let g = head.next().copied();
+                if li >= scroll && li < scroll + rows {
+                    let ry = r.y + 3 + (li - scroll) as u16;
+                    if let Some(g) = g {
+                        put(buf, r.x + 3, ry, g.title(), Style::new().fg(c(t.overlay1)).add_modifier(Modifier::BOLD));
+                    }
+                }
+                continue;
+            };
+            if li < scroll || li >= scroll + rows {
+                continue;
+            }
+            let (it, matched) = &items[*row];
+            let ry = r.y + 3 + (li - scroll) as u16;
+            let line = Rect::new(r.x + 1, ry, list_w, 1);
+            self.hits.menu_rows.push((line, *row));
+            let selected = *row == sel;
             if selected {
                 for x in line.left()..line.right() {
                     if let Some(cell) = buf.cell_mut(Position::new(x, ry)) {
@@ -992,7 +1779,9 @@ impl Desk {
                 put(buf, line.x, ry, "▌", Style::new().fg(c(t.mauve)));
             }
             put(buf, r.x + 3, ry, &format!("{:>2}", it.glyph), Style::new().fg(c(it.accent)).add_modifier(Modifier::BOLD));
-            let label = ellipsize(&it.label, r.width as usize - 20);
+            let hint = ellipsize(&it.hint, (list_w as usize / 2).saturating_sub(4));
+            let room = (list_w as usize).saturating_sub(10 + width(&hint) as usize);
+            let label = ellipsize(&it.label, room);
             for (ci, ch) in label.chars().enumerate() {
                 let st = if matched.contains(&ci) {
                     Style::new().fg(c(t.mauve)).add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
@@ -1004,23 +1793,117 @@ impl Desk {
                 put(buf, r.x + 7 + ci as u16, ry, &ch.to_string(), st);
             }
             let hint_st = Style::new().fg(c(if selected { t.subtext0 } else { t.overlay0 }));
-            put(buf, r.right() - 3 - width(&it.hint), ry, &it.hint, hint_st);
+            put(buf, line.right().saturating_sub(2 + width(&hint)), ry, &hint, hint_st);
+        }
+        if wide {
+            let px = r.x + 1 + list_w + 1;
+            for yy in r.y + 3..r.bottom() - 2 {
+                put(buf, px, yy, "│", Style::new().fg(c(t.surface1)));
+            }
+            let pane = Rect::new(px + 2, r.y + 3, r.right().saturating_sub(px + 4), rows as u16);
+            if let Some((it, _)) = items.get(sel) {
+                self.draw_preview(buf, pane, it);
+            }
         }
 
         // footer
-        let more = items.len().saturating_sub(scroll + rows);
-        let footer = if more > 0 {
-            format!("↑↓ select   ⏎ open   esc close   +{more} more")
-        } else {
-            "↑↓ select   ⏎ open   esc close".into()
-        };
+        let more = lines.len().saturating_sub(scroll + rows);
+        let mut footer = if searching { "↑↓ select   ⏎ open   ⌥⏎ view   ^T new tab   esc close".to_string() } else { "↑↓ select   ⏎ open   esc close".to_string() };
+        if more > 0 {
+            footer.push_str(&format!("   +{more} more"));
+        }
         put(buf, r.x + 3, r.bottom() - 2, &footer, Style::new().fg(c(t.overlay0)));
+    }
+
+    /// The right-hand panel of the search: a highlighted peek at a file, or
+    /// what the selected item does.
+    fn draw_preview(&mut self, buf: &mut Buffer, r: Rect, it: &Item) {
+        let t = th();
+        if r.width < 10 || r.height < 2 {
+            return;
+        }
+        let Action::OpenFile(rel) = &it.action else {
+            put(buf, r.x, r.y, &format!("{}  {}", it.glyph, ellipsize(&it.label, r.width as usize - 4)), Style::new().fg(c(it.accent)).add_modifier(Modifier::BOLD));
+            let what = match it.group {
+                Group::Apps => "Open this app. ^T opens it in a new tab.",
+                Group::Windows => "Switch to this window.",
+                Group::Settings => "Run this action or change this setting.",
+                Group::Files => "",
+            };
+            put(buf, r.x, r.y + 2, &ellipsize(what, r.width as usize), Style::new().fg(c(t.subtext0)));
+            if let Action::Launch(i) = it.action {
+                let cmd = self.apps.get(i).map(|a| a.cmd.join(" ")).filter(|c| !c.is_empty()).unwrap_or_else(|| "your shell".into());
+                put(buf, r.x, r.y + 3, &ellipsize(&format!("$ {cmd}"), r.width as usize), Style::new().fg(c(t.overlay1)));
+            }
+            return;
+        };
+        if self.preview.as_ref().map(|p| &p.0) != Some(rel) {
+            let path = self.finder.path(rel);
+            let (lang, lines) = match syntax::read_text(&path, 64 * 1024) {
+                Ok(Some(text)) => {
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    (syntax::language(&name, &text), syntax::highlight(&name, &text, 120))
+                }
+                Ok(None) => ("binary".into(), Vec::new()),
+                Err(e) => (e.to_string(), Vec::new()),
+            };
+            self.preview = Some((rel.clone(), lang, lines));
+        }
+        let (_, lang, lines) = self.preview.as_ref().unwrap();
+        let title = format!("{}  {}", it.label, lang);
+        put(buf, r.x, r.y, &ellipsize(&title, r.width as usize), Style::new().fg(c(t.subtext0)).add_modifier(Modifier::BOLD));
+        if lines.is_empty() {
+            put(buf, r.x, r.y + 2, "No preview", Style::new().fg(c(t.overlay1)).add_modifier(Modifier::ITALIC));
+        }
+        for (i, line) in lines.iter().take(r.height.saturating_sub(2) as usize).enumerate() {
+            let y = r.y + 2 + i as u16;
+            let mut x = r.x;
+            for (cat, text) in line {
+                let (col, bold, italic) = cat.style();
+                let mut st = Style::new().fg(c(col));
+                if bold {
+                    st = st.add_modifier(Modifier::BOLD);
+                }
+                if italic {
+                    st = st.add_modifier(Modifier::ITALIC);
+                }
+                let room = r.right().saturating_sub(x) as usize;
+                if room == 0 {
+                    break;
+                }
+                let text = text.replace('\t', "    ");
+                let piece: String = text.chars().take(room).collect();
+                put(buf, x, y, &piece, st);
+                x += width(&piece);
+            }
+        }
     }
 
     fn draw_help(&mut self, buf: &mut Buffer) {
         let t = th();
         let a = self.area;
-        let keys: &[(&str, &str)] = &[
+        let tiling_keys: &[(&str, &str)] = &[
+            ("Alt+Space", "Search apps, layouts, settings"),
+            ("Alt+T", "New terminal (follows the layout)"),
+            ("Alt+\\ · Alt+-", "Split side by side / stacked"),
+            ("Alt+H J K L, arrows", "Focus the pane that way"),
+            ("Alt+Shift+H J K L", "Swap with that pane"),
+            ("Alt+Shift+arrows", "Move the border"),
+            ("Alt+Enter · Alt+Z", "Zoom the pane"),
+            ("Alt+R · Alt+Shift+R", "Next / previous layout"),
+            ("Alt+=", "Even out sizes"),
+            ("Alt+N · Alt+Tab", "Next pane"),
+            ("Alt+W", "Close pane"),
+            ("Alt+C", "New tab"),
+            ("Alt+1…9 · Alt+[ ]", "Go to tab"),
+            ("Alt+D", "Desktop mode"),
+            ("Alt+Q", "Quit tuidesk"),
+            ("", ""),
+            ("Drag a border", "Resize panes"),
+            ("Double-click title", "Zoom"),
+            ("Shift+mouse", "Bypass the app"),
+        ];
+        let desktop_keys: &[(&str, &str)] = &[
             ("Alt+Space", "Search apps, windows, settings"),
             ("Alt+T", "New terminal"),
             ("Alt+N · Alt+Tab", "Next window"),
@@ -1030,6 +1913,7 @@ impl Desk {
             ("Alt+H · Alt+L", "Snap left / right half"),
             ("Alt+J", "Restore, or minimise"),
             ("Alt+G", "Tile all windows"),
+            ("Alt+D", "Tiling mode: splits, layouts, tabs"),
             ("Alt+Arrows", "Move window"),
             ("Alt+Shift+Arrows", "Resize window"),
             ("Alt+Q", "Quit tuidesk"),
@@ -1038,6 +1922,7 @@ impl Desk {
             ("Double-click title", "Maximise / restore"),
             ("Shift+mouse", "Bypass the app, manage the window"),
         ];
+        let keys = if self.tiling { tiling_keys } else { desktop_keys };
         let w = 58.min(a.width.saturating_sub(2));
         let h = (keys.len() as u16 + 4).min(a.height);
         let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height.saturating_sub(h)) / 2, w, h);
@@ -1053,12 +1938,90 @@ impl Desk {
     }
 }
 
+/// What an app can also be found by: its program name (not a long command line,
+/// whose letters would fuzzy-match almost any query).
+fn app_keywords(a: &AppEntry) -> String {
+    if a.name == "Find file" {
+        return "fzf search files".into();
+    }
+    a.cmd.first().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).unwrap_or_else(|| "shell terminal".into())
+}
+
+/// An icon for a file, by its extension.
+fn file_icon(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let (plain, nerd) = match ext.as_str() {
+        "py" => ("λ", "\u{e73c}"),
+        "rs" => ("≡", "\u{e7a8}"),
+        "js" | "mjs" | "cjs" | "ts" | "tsx" | "jsx" => ("≡", "\u{e74e}"),
+        "php" => ("≡", "\u{e73d}"),
+        "json" | "yaml" | "yml" | "toml" | "ini" | "conf" => ("≡", "\u{e615}"),
+        "csv" | "tsv" => ("⊞", "\u{f0ce}"),
+        "md" | "txt" => ("≡", "\u{f48a}"),
+        "sh" | "bash" | "zsh" => (">_", "\u{f489}"),
+        "html" | "css" => ("≡", "\u{e736}"),
+        _ => ("≡", "\u{f15c}"),
+    };
+    icon(plain, nerd)
+}
+
+/// The editor command for a file: bundled micro, else $EDITOR, else vi.
+fn editor_command(file: &str) -> Vec<String> {
+    let mut cmd: Vec<String> = match tools::find("micro") {
+        Some(micro) => vec![micro.to_string_lossy().into_owned()],
+        None => std::env::var("VISUAL")
+            .or_else(|_| std::env::var("EDITOR"))
+            .unwrap_or_else(|_| "vi".into())
+            .split_whitespace()
+            .map(String::from)
+            .collect(),
+    };
+    // run it from the file's folder, so the editor shows a short name and
+    // its file browser starts there
+    let path = std::path::Path::new(file);
+    match (path.parent(), path.file_name()) {
+        (Some(dir), Some(name)) if !dir.as_os_str().is_empty() => {
+            let mut sh = vec!["sh".into(), "-c".into(), "cd \"$1\" && shift && exec \"$@\"".into(), "sh".into()];
+            sh.push(dir.to_string_lossy().into_owned());
+            cmd.push(name.to_string_lossy().into_owned());
+            sh.extend(cmd);
+            sh
+        }
+        _ => {
+            cmd.push(file.into());
+            cmd
+        }
+    }
+}
+
+/// Scrolling over an app that has no mouse mode: arrow keys in full-screen
+/// apps (pagers, editors), nothing at a shell prompt.
+fn scroll_keys(w: &mut Win, m: &MouseEvent) {
+    let (alt_screen, app_cursor) = {
+        let p = w.parser.lock().unwrap();
+        (p.screen().alternate_screen(), p.screen().application_cursor())
+    };
+    if alt_screen {
+        let up = matches!(m.kind, MouseEventKind::ScrollUp);
+        let seq: &[u8] = match (up, app_cursor) {
+            (true, true) => b"\x1bOA",
+            (true, false) => b"\x1b[A",
+            (false, true) => b"\x1bOB",
+            (false, false) => b"\x1b[B",
+        };
+        w.send(&seq.repeat(3));
+    }
+}
+
 // ---------------------------------------------------------------- main ----
 
-fn run(term: &mut DefaultTerminal) -> io::Result<()> {
+fn run(term: &mut DefaultTerminal, note: Option<String>) -> io::Result<()> {
     let (tx, rx) = mpsc::channel();
     let size = term.size()?;
     let mut desk = Desk::new(Rect::new(0, 0, size.width, size.height), tx);
+    if let Some(note) = note {
+        desk.toast_for(note, Duration::from_secs(8));
+    }
     let mut last_tick = String::new();
     let mut dirty = true;
 
@@ -1096,24 +2059,32 @@ fn run(term: &mut DefaultTerminal) -> io::Result<()> {
 }
 
 fn main() -> io::Result<()> {
+    let mut mode = None;
     match std::env::args().nth(1).as_deref() {
+        Some("--tiles" | "--tiling") => mode = Some(true),
+        Some("--desktop") => mode = Some(false),
         Some("--install-font") => return fonts::install(),
+        Some("view") => return view::main(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("--window") => {
             let rest: Vec<String> = std::env::args().skip(2).skip_while(|a| a == "--").collect();
             return fonts::open_window(&rest);
         }
         Some("-h" | "--help") => {
             println!(
-                "tuidesk — a desktop in your terminal\n\n  tuidesk                 start the desktop\n  tuidesk --window [CMD]  open in a new terminal window with the bundled font\n                          (CMD instead of tuidesk, e.g.  ssh -t host tuidesk)\n  tuidesk --install-font  install the bundled JetBrains Mono Nerd Font and a menu entry\n"
+                "tuidesk — a desktop in your terminal\n\n  tuidesk                 start in the mode you used last\n  tuidesk --tiles         start in tiling mode (splits, layouts, tabs)\n  tuidesk --desktop       start on the desktop\n  tuidesk --window [CMD]  open in a new terminal window with the bundled font\n                          (CMD instead of tuidesk, e.g.  ssh -t host tuidesk)\n  tuidesk view FILE       read a file with syntax colours (--print: to stdout)\n  tuidesk --install-font  install the bundled JetBrains Mono Nerd Font and a menu entry\n"
             );
             return Ok(());
         }
         _ => {}
     }
     theme::load();
+    let tools_error = tools::setup().err();
+    if let Some(on) = mode {
+        theme::set_tiling(on, false);
+    }
     let mut term = ratatui::init();
     execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
-    let res = run(&mut term);
+    let res = run(&mut term, tools_error.map(|e| format!("Could not set up micro and fzf: {e}")));
     execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste)?;
     ratatui::restore();
     res

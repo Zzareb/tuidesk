@@ -164,6 +164,9 @@ impl Win {
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         cmd.env("TUIDESK", "1");
+        for (k, v) in crate::tools::env() {
+            cmd.env(k, v);
+        }
         if let Some(home) = std::env::var_os("HOME") {
             cmd.cwd(home);
         }
