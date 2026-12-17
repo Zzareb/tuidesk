@@ -8,8 +8,9 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
     sync::{
+        Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc, Arc, Mutex, RwLock,
+        mpsc,
     },
     thread,
     time::{Duration, Instant},
@@ -18,8 +19,20 @@ use std::{
 const MAX_FILES: usize = 300_000;
 pub const MAX_RESULTS: usize = 30;
 /// Folders that are never worth searching.
-const SKIP: [&str; 12] =
-    ["node_modules", "target", "__pycache__", "venv", "Library", "snap", "dist", "build", "vendor", "go", "Trash", "site-packages"];
+const SKIP: [&str; 12] = [
+    "node_modules",
+    "target",
+    "__pycache__",
+    "venv",
+    "Library",
+    "snap",
+    "dist",
+    "build",
+    "vendor",
+    "go",
+    "Trash",
+    "site-packages",
+];
 
 pub struct Finder {
     pub root: PathBuf,
@@ -34,7 +47,9 @@ pub struct Finder {
 
 impl Finder {
     pub fn new(notify: mpsc::Sender<()>) -> Self {
-        let root = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+        let root = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/"));
         Finder {
             root,
             files: Arc::default(),
@@ -49,12 +64,21 @@ impl Finder {
 
     /// (Re)build the index in the background, at most every 30 seconds.
     pub fn refresh(&mut self) {
-        if self.indexing.load(Ordering::Relaxed) || self.indexed_at.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
+        if self.indexing.load(Ordering::Relaxed)
+            || self
+                .indexed_at
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(30))
+        {
             return;
         }
         self.indexed_at = Some(Instant::now());
         self.indexing.store(true, Ordering::Relaxed);
-        let (root, files, indexing, notify) = (self.root.clone(), self.files.clone(), self.indexing.clone(), self.notify.clone());
+        let (root, files, indexing, notify) = (
+            self.root.clone(),
+            self.files.clone(),
+            self.indexing.clone(),
+            self.notify.clone(),
+        );
         thread::spawn(move || {
             let list = walk(&root);
             *files.write().unwrap() = list;
@@ -84,10 +108,17 @@ impl Finder {
             *self.results.lock().unwrap() = (query, Vec::new());
             return;
         }
-        let (files, results, current, notify) = (self.files.clone(), self.results.clone(), self.generation.clone(), self.notify.clone());
+        let (files, results, current, notify) = (
+            self.files.clone(),
+            self.results.clone(),
+            self.generation.clone(),
+            self.notify.clone(),
+        );
         thread::spawn(move || {
             let ranked = match crate::tools::find("fzf") {
-                Some(fzf) => fzf_filter(&fzf, &query, &files).unwrap_or_else(|| own_filter(&query, &files)),
+                Some(fzf) => {
+                    fzf_filter(&fzf, &query, &files).unwrap_or_else(|| own_filter(&query, &files))
+                }
                 None => own_filter(&query, &files),
             };
             // a newer search may have started meanwhile: keep only the latest
@@ -113,7 +144,9 @@ fn walk(root: &PathBuf) -> Vec<String> {
     let mut out = Vec::new();
     let mut queue = VecDeque::from([(root.clone(), 0usize)]);
     while let Some((dir, depth)) = queue.pop_front() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         let mut subdirs = Vec::new();
         for e in entries.flatten() {
             let name = e.file_name();
@@ -126,12 +159,12 @@ fn walk(root: &PathBuf) -> Vec<String> {
                 if depth < 12 && !SKIP.contains(&name.as_ref()) {
                     subdirs.push(e.path());
                 }
-            } else if kind.is_file() {
-                if let Ok(rel) = e.path().strip_prefix(root) {
-                    out.push(rel.to_string_lossy().into_owned());
-                    if out.len() >= MAX_FILES {
-                        return out;
-                    }
+            } else if kind.is_file()
+                && let Ok(rel) = e.path().strip_prefix(root)
+            {
+                out.push(rel.to_string_lossy().into_owned());
+                if out.len() >= MAX_FILES {
+                    return out;
                 }
             }
         }
@@ -155,7 +188,11 @@ fn fzf_filter(fzf: &PathBuf, query: &str, files: &RwLock<Vec<String>>) -> Option
     let writer = thread::spawn(move || {
         let _ = stdin.write_all(input.as_bytes());
     });
-    let out: Vec<String> = BufReader::new(child.stdout.take()?).lines().map_while(Result::ok).take(MAX_RESULTS).collect();
+    let out: Vec<String> = BufReader::new(child.stdout.take()?)
+        .lines()
+        .map_while(Result::ok)
+        .take(MAX_RESULTS)
+        .collect();
     let _ = child.kill();
     let _ = child.wait();
     let _ = writer.join();
@@ -174,8 +211,12 @@ fn own_filter(query: &str, files: &RwLock<Vec<String>>) -> Vec<String> {
             Some((s + bonus - f.len() as i32 / 8, f))
         })
         .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
-    scored.into_iter().take(MAX_RESULTS).map(|(_, f)| f.clone()).collect()
+    scored.sort_by_key(|b| std::cmp::Reverse(b.0));
+    scored
+        .into_iter()
+        .take(MAX_RESULTS)
+        .map(|(_, f)| f.clone())
+        .collect()
 }
 
 #[cfg(test)]
@@ -185,7 +226,13 @@ mod tests {
     #[test]
     fn walks_and_filters() {
         let dir = std::env::temp_dir().join(format!("tuidesk-find-{}", std::process::id()));
-        for p in ["src/main.rs", "src/app.py", ".git/config", "node_modules/x.js", "docs/readme.md"] {
+        for p in [
+            "src/main.rs",
+            "src/app.py",
+            ".git/config",
+            "node_modules/x.js",
+            "docs/readme.md",
+        ] {
             let f = dir.join(p);
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
             std::fs::write(f, "x").unwrap();

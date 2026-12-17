@@ -1,5 +1,8 @@
 # tuidesk
 
+[![CI](https://github.com/Zzareb/tuidesk/actions/workflows/ci.yml/badge.svg)](https://github.com/Zzareb/tuidesk/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Zzareb/tuidesk)](https://github.com/Zzareb/tuidesk/releases/latest)
+
 A tiling workspace inside your terminal: split panes in ready-made layouts,
 tabs, clock and system widgets, a Spotlight-style find bar over your apps and
 files, and real terminal apps (htop, mc, vim, bash, ...) in every pane. There
@@ -60,7 +63,43 @@ JetBrains Mono Nerd Font built in.
 
 ## Install
 
-Needs Rust 1.85 or newer, on Linux (macOS should work too).
+### Download
+
+[Releases](https://github.com/Zzareb/tuidesk/releases/latest) have ready-made
+binaries with micro and fzf built in:
+
+| System | File |
+|---|---|
+| Linux x86_64 (static, any distribution) | `tuidesk-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz` |
+| Linux Arm64 (static) | `tuidesk-vX.Y.Z-aarch64-unknown-linux-musl.tar.gz` |
+| macOS Apple silicon | `tuidesk-vX.Y.Z-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `tuidesk-vX.Y.Z-x86_64-apple-darwin.tar.gz` |
+
+For example, on a Linux x86_64 machine or server:
+
+```bash
+curl -LO https://github.com/Zzareb/tuidesk/releases/latest/download/SHA256SUMS
+```
+
+```bash
+tag=$(curl -sI https://github.com/Zzareb/tuidesk/releases/latest | sed -n 's#^location: .*/tag/\(v[^[:space:]]*\).*#\1#ip')
+curl -LO "https://github.com/Zzareb/tuidesk/releases/download/$tag/tuidesk-$tag-x86_64-unknown-linux-musl.tar.gz"
+```
+
+```bash
+sha256sum --ignore-missing -c SHA256SUMS
+tar xzf tuidesk-*-x86_64-unknown-linux-musl.tar.gz
+install -m 755 tuidesk-*/tuidesk ~/.local/bin/
+```
+
+The Linux builds are statically linked, so the same file works on any
+distribution, old servers included. On macOS, clear the quarantine flag once
+with `xattr -d com.apple.quarantine tuidesk` if Gatekeeper blocks the
+unsigned binary.
+
+### From source
+
+Needs Rust 1.85 or newer, on Linux or macOS.
 
 ```bash
 cargo install --path .
@@ -246,6 +285,25 @@ events, and renders each capture to PNG with Playwright and the bundled font:
 ```bash
 cargo build --release && ./screenshots/stage.sh
 ```
+
+## Development and releases
+
+CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, Clippy with
+warnings as errors, and the tests on Linux x86_64, Linux Arm64 and macOS, for
+every push to `main` and every pull request.
+
+To publish a release, bump `version` in `Cargo.toml`, commit, then push a
+matching tag:
+
+```bash
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+`.github/workflows/release.yml` checks that the tag matches `Cargo.toml`,
+builds the four binaries above, smoke-tests them, and publishes a GitHub
+release with the archives, `SHA256SUMS` and generated release notes. A tag
+with a hyphen, such as `v0.2.0-rc.1`, becomes a pre-release. You can also
+re-run it for an existing tag from the Actions tab.
 
 ## Licence
 

@@ -25,24 +25,25 @@ use std::{
 
 use chrono::Local;
 use ratatui::{
+    DefaultTerminal, Frame,
     buffer::Buffer,
     crossterm::{
         event::{
-            self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
-            KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+            self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste,
+            EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton,
+            MouseEvent, MouseEventKind,
         },
         execute,
     },
     layout::{Position, Rect},
     style::{Modifier, Style},
-    DefaultTerminal, Frame,
 };
 
-use apps::{load_apps, AppEntry};
+use apps::{AppEntry, load_apps};
 use draw::*;
-use term::{inner_of, key_bytes, Win};
-use theme::{c, icon, lerp, th, Rgb, THEMES, WALLPAPERS};
-use tiles::{Dir, Node, Tab, LAYOUTS};
+use term::{Win, inner_of, key_bytes};
+use theme::{Rgb, THEMES, WALLPAPERS, c, icon, lerp, th};
+use tiles::{Dir, LAYOUTS, Node, Tab};
 use widgets::Widget;
 
 const MIN_W: u16 = 20;
@@ -64,9 +65,9 @@ enum Action {
     Tile,
     Help,
     Quit,
-    Mode,         // desktop <-> tiling
+    Mode,          // desktop <-> tiling
     Layout(usize), // tiling presets
-    Split(bool),  // new terminal beside (true) or below
+    Split(bool),   // new terminal beside (true) or below
     NewTab,
     AddWidget(widgets::Kind),
     OpenFile(String),         // path relative to the finder's root
@@ -124,7 +125,11 @@ struct Menu {
 fn fuzzy(query: &str, text: &str) -> Option<(i32, Vec<usize>)> {
     let t: Vec<char> = text.chars().flat_map(char::to_lowercase).collect();
     let (mut score, mut idx, mut ti, mut prev) = (0, Vec::new(), 0usize, None::<usize>);
-    for qc in query.chars().flat_map(char::to_lowercase).filter(|c| !c.is_whitespace()) {
+    for qc in query
+        .chars()
+        .flat_map(char::to_lowercase)
+        .filter(|c| !c.is_whitespace())
+    {
         let i = (ti..t.len()).find(|&i| t[i] == qc)?;
         ti = i + 1;
         score += 10;
@@ -228,7 +233,10 @@ impl Desk {
             dividers: Vec::new(),
             resizing: None,
         };
-        d.toast_for("Alt+Space  search    Alt+/  shortcuts", Duration::from_secs(6));
+        d.toast_for(
+            "Alt+Space  search    Alt+/  shortcuts",
+            Duration::from_secs(6),
+        );
         if theme::tiling() {
             d.switch_mode(true);
         }
@@ -238,9 +246,16 @@ impl Desk {
     /// The space for windows: above the dock, or below the tiling bar.
     fn desktop(&self) -> Rect {
         if self.tiling {
-            Rect { y: self.area.y + 1, height: self.area.height.saturating_sub(1), ..self.area }
+            Rect {
+                y: self.area.y + 1,
+                height: self.area.height.saturating_sub(1),
+                ..self.area
+            }
         } else {
-            Rect { height: self.area.height.saturating_sub(DOCK_H), ..self.area }
+            Rect {
+                height: self.area.height.saturating_sub(DOCK_H),
+                ..self.area
+            }
         }
     }
 
@@ -268,15 +283,23 @@ impl Desk {
     }
 
     fn animating(&self) -> bool {
-        self.wins.iter().any(|w| w.born.elapsed().as_secs_f32() * 1000.0 < OPEN_MS + 20.0)
-            || self.menu.as_ref().is_some_and(|m| m.opened.elapsed().as_secs_f32() * 1000.0 < MENU_MS + 20.0)
+        self.wins
+            .iter()
+            .any(|w| w.born.elapsed().as_secs_f32() * 1000.0 < OPEN_MS + 20.0)
+            || self
+                .menu
+                .as_ref()
+                .is_some_and(|m| m.opened.elapsed().as_secs_f32() * 1000.0 < MENU_MS + 20.0)
     }
 
     // --------------------------------------------------------- windows --
 
     /// Where window number `n` floats when it has no place yet: cascaded.
     fn float_rect(&self, n: usize) -> Rect {
-        let d = Rect { height: self.area.height.saturating_sub(DOCK_H), ..self.area };
+        let d = Rect {
+            height: self.area.height.saturating_sub(DOCK_H),
+            ..self.area
+        };
         let (w, h) = (88.min(d.width), 26.min(d.height));
         let off = (n % 8) as u16;
         let x = (6 + off * 3).min(d.width.saturating_sub(w));
@@ -287,7 +310,10 @@ impl Desk {
     fn spawn(&mut self, app: AppEntry) {
         self.menu = None;
         let rect = if self.tiling {
-            self.panes.iter().find(|(id, _)| Some(*id) == self.tabs[self.tab].focus).map_or(self.desktop(), |p| p.1)
+            self.panes
+                .iter()
+                .find(|(id, _)| Some(*id) == self.tabs[self.tab].focus)
+                .map_or(self.desktop(), |p| p.1)
         } else {
             self.float_rect(self.next_id)
         };
@@ -325,7 +351,12 @@ impl Desk {
             }
             self.tiling = true;
             let placed: HashSet<usize> = self.tabs.iter().flat_map(Tab::leaves).collect();
-            let mut new: Vec<usize> = self.wins.iter().map(|w| w.id).filter(|id| !placed.contains(id)).collect();
+            let mut new: Vec<usize> = self
+                .wins
+                .iter()
+                .map(|w| w.id)
+                .filter(|id| !placed.contains(id))
+                .collect();
             // the window that was on top becomes the main pane
             if let Some(pos) = top.and_then(|t| new.iter().position(|&id| id == t)) {
                 let id = new.remove(pos);
@@ -349,7 +380,10 @@ impl Desk {
             self.tiling = false;
             for n in 0..self.wins.len() {
                 let id = self.wins[n].id;
-                let r = self.floats.remove(&id).unwrap_or_else(|| self.float_rect(id));
+                let r = self
+                    .floats
+                    .remove(&id)
+                    .unwrap_or_else(|| self.float_rect(id));
                 self.wins[n].set_rect(r);
             }
             if let Some(i) = top.and_then(|t| self.wins.iter().position(|w| w.id == t)) {
@@ -362,7 +396,11 @@ impl Desk {
     /// Put window `id` in the current tab, next to the focused pane:
     /// `side` splits it side by side or stacked, None follows the layout.
     fn add_pane(&mut self, id: usize, side: Option<bool>) {
-        let focus_rect = self.panes.iter().find(|(p, _)| Some(*p) == self.tabs[self.tab].focus).map(|p| p.1);
+        let focus_rect = self
+            .panes
+            .iter()
+            .find(|(p, _)| Some(*p) == self.tabs[self.tab].focus)
+            .map(|p| p.1);
         let tab = &mut self.tabs[self.tab];
         tab.zoom = false;
         if side.is_some() {
@@ -374,7 +412,10 @@ impl Desk {
             ids.push(id);
             tab.root = tiles::preset(kind, &ids);
         } else if let Some(root) = &mut tab.root {
-            let at = tab.focus.filter(|f| root.contains(*f)).unwrap_or_else(|| root.leaves()[0]);
+            let at = tab
+                .focus
+                .filter(|f| root.contains(*f))
+                .unwrap_or_else(|| root.leaves()[0]);
             // split along the longer side; a cell is about twice as tall as wide
             let side = side.unwrap_or_else(|| focus_rect.is_none_or(|r| r.width >= r.height * 2));
             root.split(at, id, side);
@@ -404,12 +445,20 @@ impl Desk {
         if let Some(w) = self.wins.iter().find(|w| w.id == id) {
             return Some((w.icon().to_string(), w.name.clone()));
         }
-        self.widgets.iter().find(|w| w.id == id).map(|w| (w.kind.icon().to_string(), w.kind.name().to_string()))
+        self.widgets
+            .iter()
+            .find(|w| w.id == id)
+            .map(|w| (w.kind.icon().to_string(), w.kind.name().to_string()))
     }
 
     /// Drop closed windows from the tabs and empty tabs, then lay out again.
     fn sync_tiles(&mut self) {
-        let live: HashSet<usize> = self.wins.iter().map(|w| w.id).chain(self.widgets.iter().map(|w| w.id)).collect();
+        let live: HashSet<usize> = self
+            .wins
+            .iter()
+            .map(|w| w.id)
+            .chain(self.widgets.iter().map(|w| w.id))
+            .collect();
         for tab in &mut self.tabs {
             tab.retain(&live);
         }
@@ -440,10 +489,10 @@ impl Desk {
             _ => {}
         }
         for &(id, r) in &self.panes {
-            if let Some(w) = self.wins.iter_mut().find(|w| w.id == id) {
-                if w.rect != r {
-                    w.set_rect(r);
-                }
+            if let Some(w) = self.wins.iter_mut().find(|w| w.id == id)
+                && w.rect != r
+            {
+                w.set_rect(r);
             }
         }
     }
@@ -462,14 +511,18 @@ impl Desk {
     }
 
     fn focus_dir(&mut self, dir: Dir) {
-        let Some(f) = self.tabs[self.tab].focus else { return };
+        let Some(f) = self.tabs[self.tab].focus else {
+            return;
+        };
         if let Some(id) = tiles::neighbour(&self.panes, f, dir) {
             self.focus_pane(id);
         }
     }
 
     fn swap_dir(&mut self, dir: Dir) {
-        let Some(f) = self.tabs[self.tab].focus else { return };
+        let Some(f) = self.tabs[self.tab].focus else {
+            return;
+        };
         if let Some(other) = tiles::neighbour(&self.panes, f, dir) {
             if let Some(root) = &mut self.tabs[self.tab].root {
                 root.swap(f, other);
@@ -480,7 +533,9 @@ impl Desk {
 
     fn nudge(&mut self, dir: Dir) {
         let tab = &mut self.tabs[self.tab];
-        let (Some(f), Some(root)) = (tab.focus, &mut tab.root) else { return };
+        let (Some(f), Some(root)) = (tab.focus, &mut tab.root) else {
+            return;
+        };
         let (side, delta) = match dir {
             Dir::Left => (true, -0.05),
             Dir::Right => (true, 0.05),
@@ -506,7 +561,11 @@ impl Desk {
         tab.root = tiles::preset(kind, &ids);
         theme::set_layout(kind, true);
         self.relayout();
-        self.toast(format!("{}  {} layout", icon("◫", "\u{f009}"), LAYOUTS[kind % LAYOUTS.len()]));
+        self.toast(format!(
+            "{}  {} layout",
+            icon("◫", "\u{f009}"),
+            LAYOUTS[kind % LAYOUTS.len()]
+        ));
     }
 
     fn new_tab(&mut self) {
@@ -525,7 +584,10 @@ impl Desk {
             theme::set_tiling(true, false);
             self.set_layout(i);
             self.toast_for(
-                format!("{} layout    Alt+T  new pane    Alt+R  next layout    Alt+/  shortcuts", LAYOUTS[i]),
+                format!(
+                    "{} layout    Alt+T  new pane    Alt+R  next layout    Alt+/  shortcuts",
+                    LAYOUTS[i]
+                ),
                 Duration::from_secs(6),
             );
         }
@@ -574,12 +636,19 @@ impl Desk {
             KeyCode::Char('w') => self.close_focused(),
             KeyCode::Char('n') | KeyCode::Tab => {
                 let ids = self.tabs[self.tab].leaves();
-                if let Some(pos) = self.tabs[self.tab].focus.and_then(|f| ids.iter().position(|&id| id == f)) {
+                if let Some(pos) = self.tabs[self.tab]
+                    .focus
+                    .and_then(|f| ids.iter().position(|&id| id == f))
+                {
                     self.focus_pane(ids[(pos + 1) % ids.len()]);
                 }
             }
             KeyCode::Char('r') => self.set_layout(self.tabs[self.tab].layout.map_or(0, |l| l + 1)),
-            KeyCode::Char('R') => self.set_layout(self.tabs[self.tab].layout.map_or(0, |l| l + LAYOUTS.len() - 1)),
+            KeyCode::Char('R') => self.set_layout(
+                self.tabs[self.tab]
+                    .layout
+                    .map_or(0, |l| l + LAYOUTS.len() - 1),
+            ),
             KeyCode::Char('=') => {
                 if let Some(root) = &mut self.tabs[self.tab].root {
                     root.even();
@@ -640,11 +709,11 @@ impl Desk {
     }
 
     fn unplace_focused(&mut self) -> bool {
-        if let Some(i) = self.focused() {
-            if let Some(old) = self.wins[i].restore.take() {
-                self.wins[i].set_rect(old);
-                return true;
-            }
+        if let Some(i) = self.focused()
+            && let Some(old) = self.wins[i].restore.take()
+        {
+            self.wins[i].set_rect(old);
+            return true;
         }
         false
     }
@@ -662,13 +731,18 @@ impl Desk {
     fn halves(&self) -> (Rect, Rect) {
         let d = self.desktop();
         let lw = d.width / 2;
-        (Rect::new(d.x, d.y, lw, d.height), Rect::new(d.x + lw, d.y, d.width - lw, d.height))
+        (
+            Rect::new(d.x, d.y, lw, d.height),
+            Rect::new(d.x + lw, d.y, d.width - lw, d.height),
+        )
     }
 
     /// Arrange all visible windows in a grid.
     fn tile(&mut self) {
         let d = self.desktop();
-        let vis: Vec<usize> = (0..self.wins.len()).filter(|&i| !self.wins[i].minimized).collect();
+        let vis: Vec<usize> = (0..self.wins.len())
+            .filter(|&i| !self.wins[i].minimized)
+            .collect();
         let n = vis.len() as u16;
         if n == 0 {
             return;
@@ -678,7 +752,11 @@ impl Desk {
         for (k, &i) in vis.iter().enumerate() {
             let (cx, cy) = (k as u16 % cols, k as u16 / cols);
             // the last row may have fewer windows: let them share its width
-            let in_row = if cy == rows - 1 { n - cols * (rows - 1) } else { cols };
+            let in_row = if cy == rows - 1 {
+                n - cols * (rows - 1)
+            } else {
+                cols
+            };
             let (x0, x1) = (d.width * cx / in_row, d.width * (cx + 1) / in_row);
             let (y0, y1) = (d.height * cy / rows, d.height * (cy + 1) / rows);
             let w = &mut self.wins[i];
@@ -702,7 +780,8 @@ impl Desk {
     /// Drop windows whose program exited; note bells. Returns true if anything changed.
     fn poll_windows(&mut self) -> bool {
         let before = self.wins.len();
-        self.wins.retain_mut(|w| !matches!(w.child.try_wait(), Ok(Some(_))));
+        self.wins
+            .retain_mut(|w| !matches!(w.child.try_wait(), Ok(Some(_))));
         let mut changed = before != self.wins.len();
         let focus = self.focused().map(|i| self.wins[i].id);
         let mut rang = None;
@@ -739,7 +818,12 @@ impl Desk {
     // -------------------------------------------------------- launcher --
 
     fn open_menu(&mut self, query: &str) {
-        self.menu = Some(Menu { query: query.into(), sel: 0, scroll: 0, opened: Instant::now() });
+        self.menu = Some(Menu {
+            query: query.into(),
+            sel: 0,
+            scroll: 0,
+            opened: Instant::now(),
+        });
         self.finder.refresh();
     }
 
@@ -771,48 +855,181 @@ impl Desk {
                 group: Group::Windows,
             });
         }
-        let mut add = |glyph: &str, label: String, hint: &str, keywords: &str, accent: Rgb, action: Action| {
-            items.push(Item { glyph: glyph.into(), label, hint: hint.into(), keywords: keywords.into(), accent, action, group: Group::Settings });
+        let mut add = |glyph: &str,
+                       label: String,
+                       hint: &str,
+                       keywords: &str,
+                       accent: Rgb,
+                       action: Action| {
+            items.push(Item {
+                glyph: glyph.into(),
+                label,
+                hint: hint.into(),
+                keywords: keywords.into(),
+                accent,
+                action,
+                group: Group::Settings,
+            });
         };
         if self.tiling {
-            add(icon("◫", "\u{f0db}"), "Split side by side".into(), "Alt+\\", "pane vertical new terminal", t.green, Action::Split(true));
-            add(icon("◫", "\u{f0db}"), "Split stacked".into(), "Alt+-", "pane horizontal new terminal", t.green, Action::Split(false));
-            add(icon("+", "\u{f067}"), "New tab".into(), "Alt+C", "workspace", t.teal, Action::NewTab);
+            add(
+                icon("◫", "\u{f0db}"),
+                "Split side by side".into(),
+                "Alt+\\",
+                "pane vertical new terminal",
+                t.green,
+                Action::Split(true),
+            );
+            add(
+                icon("◫", "\u{f0db}"),
+                "Split stacked".into(),
+                "Alt+-",
+                "pane horizontal new terminal",
+                t.green,
+                Action::Split(false),
+            );
+            add(
+                icon("+", "\u{f067}"),
+                "New tab".into(),
+                "Alt+C",
+                "workspace",
+                t.teal,
+                Action::NewTab,
+            );
             for kind in widgets::Kind::ALL {
                 let words = "widget pane time date cpu memory ram load uptime system monitor";
-                add(kind.icon(), format!("{} widget", kind.name()), "widget", words, t.lavender, Action::AddWidget(kind));
+                add(
+                    kind.icon(),
+                    format!("{} widget", kind.name()),
+                    "widget",
+                    words,
+                    t.lavender,
+                    Action::AddWidget(kind),
+                );
             }
             let current = self.tabs[self.tab].layout;
             for (i, name) in LAYOUTS.iter().enumerate() {
                 if Some(i) != current {
-                    add(icon("⊞", "\u{f009}"), format!("Layout: {name}"), "layout", "arrange tile", t.sapphire, Action::Layout(i));
+                    add(
+                        icon("⊞", "\u{f009}"),
+                        format!("Layout: {name}"),
+                        "layout",
+                        "arrange tile",
+                        t.sapphire,
+                        Action::Layout(i),
+                    );
                 }
             }
-            add(icon("◩", "\u{f108}"), "Desktop mode".into(), "Alt+D", "floating windows wallpaper", t.peach, Action::Mode);
+            add(
+                icon("◩", "\u{f108}"),
+                "Desktop mode".into(),
+                "Alt+D",
+                "floating windows wallpaper",
+                t.peach,
+                Action::Mode,
+            );
         } else {
-            add(icon("⊞", "\u{f00a}"), "Tile windows".into(), "Alt+G", "grid arrange layout", t.green, Action::Tile);
-            add(icon("◫", "\u{f0db}"), "Tiling mode".into(), "Alt+D", "terminal split panes tabs layouts tmux", t.peach, Action::Mode);
+            add(
+                icon("⊞", "\u{f00a}"),
+                "Tile windows".into(),
+                "Alt+G",
+                "grid arrange layout",
+                t.green,
+                Action::Tile,
+            );
+            add(
+                icon("◫", "\u{f0db}"),
+                "Tiling mode".into(),
+                "Alt+D",
+                "terminal split panes tabs layouts tmux",
+                t.peach,
+                Action::Mode,
+            );
         }
         for (i, flavour) in THEMES.iter().enumerate() {
             if i != theme::theme_index() {
-                add(icon("◕", "\u{e22b}"), format!("Theme: {}", flavour.name), "theme", "catppuccin colours colors flavour", flavour.mauve, Action::Theme(i));
+                add(
+                    icon("◕", "\u{e22b}"),
+                    format!("Theme: {}", flavour.name),
+                    "theme",
+                    "catppuccin colours colors flavour",
+                    flavour.mauve,
+                    Action::Theme(i),
+                );
             }
         }
         for (i, wp) in WALLPAPERS.iter().enumerate() {
             if i != theme::wallpaper() && !self.tiling {
-                add(icon("◩", "\u{f03e}"), format!("Wallpaper: {wp}"), "wallpaper", "background desktop", t.peach, Action::Wallpaper(i));
+                add(
+                    icon("◩", "\u{f03e}"),
+                    format!("Wallpaper: {wp}"),
+                    "wallpaper",
+                    "background desktop",
+                    t.peach,
+                    Action::Wallpaper(i),
+                );
             }
         }
         if !self.tiling {
-            let widget = if theme::widget() { "Hide clock widget" } else { "Show clock widget" };
-            add(icon("◔", "\u{f017}"), widget.into(), "widget", "time date system", t.lavender, Action::Widget);
+            let widget = if theme::widget() {
+                "Hide clock widget"
+            } else {
+                "Show clock widget"
+            };
+            add(
+                icon("◔", "\u{f017}"),
+                widget.into(),
+                "widget",
+                "time date system",
+                t.lavender,
+                Action::Widget,
+            );
         }
-        let caps = if theme::round_caps() { "Plain font mode" } else { "Nerd Font mode (icons, round ends)" };
-        add(icon("◉", "\u{f031}"), caps.into(), "font", "jetbrains mono nerd font icons pills", t.flamingo, Action::RoundCaps);
-        add(icon("≡", "\u{f013}"), "Edit settings".into(), "settings.conf", "config preferences file", t.overlay2, Action::EditConfig("settings.conf"));
-        add(icon("≡", "\u{f013}"), "Edit apps".into(), "apps.conf", "config launcher programs file", t.overlay2, Action::EditConfig("apps.conf"));
-        add(icon("?", "\u{f11c}"), "Keyboard shortcuts".into(), "Alt+/", "help keys", t.blue, Action::Help);
-        add(icon("⏻", "\u{f011}"), "Quit tuidesk".into(), "Alt+Q", "exit", t.red, Action::Quit);
+        let caps = if theme::round_caps() {
+            "Plain font mode"
+        } else {
+            "Nerd Font mode (icons, round ends)"
+        };
+        add(
+            icon("◉", "\u{f031}"),
+            caps.into(),
+            "font",
+            "jetbrains mono nerd font icons pills",
+            t.flamingo,
+            Action::RoundCaps,
+        );
+        add(
+            icon("≡", "\u{f013}"),
+            "Edit settings".into(),
+            "settings.conf",
+            "config preferences file",
+            t.overlay2,
+            Action::EditConfig("settings.conf"),
+        );
+        add(
+            icon("≡", "\u{f013}"),
+            "Edit apps".into(),
+            "apps.conf",
+            "config launcher programs file",
+            t.overlay2,
+            Action::EditConfig("apps.conf"),
+        );
+        add(
+            icon("?", "\u{f11c}"),
+            "Keyboard shortcuts".into(),
+            "Alt+/",
+            "help keys",
+            t.blue,
+            Action::Help,
+        );
+        add(
+            icon("⏻", "\u{f011}"),
+            "Quit tuidesk".into(),
+            "Alt+Q",
+            "exit",
+            t.red,
+            Action::Quit,
+        );
         items
     }
 
@@ -831,24 +1048,38 @@ impl Desk {
                     // keywords count only as words starting with the query:
                     // fuzzy letters across them match far too much
                     let ql = q.to_lowercase();
-                    let hit = !ql.is_empty() && it.keywords.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&ql));
+                    let hit = !ql.is_empty()
+                        && it
+                            .keywords
+                            .to_lowercase()
+                            .split(|c: char| !c.is_alphanumeric())
+                            .any(|w| w.starts_with(&ql));
                     (hit || q.is_empty()).then(|| (-15, order, it, Vec::new()))
                 }
             })
             .collect();
         if q.is_empty() {
-            return scored.into_iter().map(|(_, _, it, idx)| (it, idx)).collect();
+            return scored
+                .into_iter()
+                .map(|(_, _, it, idx)| (it, idx))
+                .collect();
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         // files, ranked by fzf
         let t = th();
         for (rank, rel) in self.finder.results().into_iter().enumerate() {
-            let (dir, name) = rel.rsplit_once('/').map_or(("~", rel.as_str()), |(d, n)| (d, n));
+            let (dir, name) = rel
+                .rsplit_once('/')
+                .map_or(("~", rel.as_str()), |(d, n)| (d, n));
             let idx = fuzzy(q, name).map(|m| m.1).unwrap_or_default();
             let item = Item {
                 glyph: file_icon(name).to_string(),
                 label: name.to_string(),
-                hint: if dir == "~" { "~".into() } else { format!("~/{dir}") },
+                hint: if dir == "~" {
+                    "~".into()
+                } else {
+                    format!("~/{dir}")
+                },
                 keywords: rel.clone(),
                 accent: t.overlay2,
                 action: Action::OpenFile(rel.clone()),
@@ -863,22 +1094,36 @@ impl Desk {
         };
         let mut out: Vec<(Item, Vec<usize>)> = Vec::new();
         for g in [Group::Apps, Group::Windows, Group::Files, Group::Settings] {
-            out.extend(scored.iter().filter(|e| e.2.group == g).take(cap(g)).map(|(_, _, it, idx)| (it.clone(), idx.clone())));
+            out.extend(
+                scored
+                    .iter()
+                    .filter(|e| e.2.group == g)
+                    .take(cap(g))
+                    .map(|(_, _, it, idx)| (it.clone(), idx.clone())),
+            );
         }
         out
     }
 
     /// Open a file in the editor or the viewer, here or in a new tab.
     fn open_file(&mut self, path: std::path::PathBuf, how: How) {
-        let name = path.file_name().map_or("file".into(), |n| n.to_string_lossy().into_owned());
+        let name = path
+            .file_name()
+            .map_or("file".into(), |n| n.to_string_lossy().into_owned());
         let file = path.to_string_lossy().into_owned();
         let cmd = if how == How::View {
-            let exe = std::env::current_exe().map_or("tuidesk".into(), |e| e.to_string_lossy().into_owned());
+            let exe = std::env::current_exe()
+                .map_or("tuidesk".into(), |e| e.to_string_lossy().into_owned());
             vec![exe, "view".into(), file.clone()]
         } else {
             editor_command(&file)
         };
-        let app = AppEntry { name, glyph: file_icon(&file).into(), nerd: icon("≡", "\u{f15c}").into(), cmd };
+        let app = AppEntry {
+            name,
+            glyph: file_icon(&file).into(),
+            nerd: icon("≡", "\u{f15c}").into(),
+            cmd,
+        };
         if how == How::NewTab && self.tiling {
             self.new_tab_with(app);
         } else {
@@ -910,7 +1155,14 @@ impl Desk {
                         let _ = std::fs::create_dir_all(&dir);
                         let _ = std::fs::write(&path, apps::template(&self.apps));
                     }
-                    self.open_file(path, if how == How::View { How::View } else { How::Edit });
+                    self.open_file(
+                        path,
+                        if how == How::View {
+                            How::View
+                        } else {
+                            How::Edit
+                        },
+                    );
                 }
             }
             Action::Focus(id) => {
@@ -923,14 +1175,21 @@ impl Desk {
             Action::Theme(i) => {
                 theme::set_theme(i);
                 let _ = tools::write_micro_theme();
-                self.toast(format!("{}  Catppuccin {}", icon("◕", "\u{e22b}"), th().name));
+                self.toast(format!(
+                    "{}  Catppuccin {}",
+                    icon("◕", "\u{e22b}"),
+                    th().name
+                ));
             }
             Action::Wallpaper(i) => theme::set_wallpaper(i),
             Action::Widget => theme::toggle_widget(),
             Action::RoundCaps => {
                 theme::toggle_round_caps();
                 if theme::round_caps() {
-                    self.toast_for("Needs a Nerd Font:  run  tuidesk --window", Duration::from_secs(5));
+                    self.toast_for(
+                        "Needs a Nerd Font:  run  tuidesk --window",
+                        Duration::from_secs(5),
+                    );
                 }
             }
             Action::Tile => self.tile(),
@@ -940,7 +1199,11 @@ impl Desk {
                 let on = !self.tiling;
                 self.switch_mode(on);
                 theme::set_tiling(on, true);
-                self.toast(if on { "Tiling mode    Alt+/  shortcuts    Alt+D  desktop" } else { "Desktop mode    Alt+D  tiling" });
+                self.toast(if on {
+                    "Tiling mode    Alt+/  shortcuts    Alt+D  desktop"
+                } else {
+                    "Desktop mode    Alt+D  tiling"
+                });
             }
             Action::Layout(i) => self.set_layout(i),
             Action::Split(side) => {
@@ -954,10 +1217,10 @@ impl Desk {
 
     fn menu_move(&mut self, delta: i32) {
         let n = self.filtered().len();
-        if let Some(m) = &mut self.menu {
-            if n > 0 {
-                m.sel = (m.sel as i32 + delta).rem_euclid(n as i32) as usize;
-            }
+        if let Some(m) = &mut self.menu
+            && n > 0
+        {
+            m.sel = (m.sel as i32 + delta).rem_euclid(n as i32) as usize;
         }
     }
 
@@ -974,8 +1237,16 @@ impl Desk {
         if let Some(sel) = self.picker {
             let n = LAYOUTS.len() + 1;
             match k.code {
-                KeyCode::Left | KeyCode::Up | KeyCode::BackTab | KeyCode::Char('h') | KeyCode::Char('k') => self.picker = Some((sel + n - 1) % n),
-                KeyCode::Right | KeyCode::Down | KeyCode::Tab | KeyCode::Char('l') | KeyCode::Char('j') => self.picker = Some((sel + 1) % n),
+                KeyCode::Left
+                | KeyCode::Up
+                | KeyCode::BackTab
+                | KeyCode::Char('h')
+                | KeyCode::Char('k') => self.picker = Some((sel + n - 1) % n),
+                KeyCode::Right
+                | KeyCode::Down
+                | KeyCode::Tab
+                | KeyCode::Char('l')
+                | KeyCode::Char('j') => self.picker = Some((sel + 1) % n),
                 KeyCode::Char(c @ '1'..='6') => self.pick(c as usize - '1' as usize),
                 KeyCode::Enter | KeyCode::Char(' ') => self.pick(sel),
                 KeyCode::Esc => self.pick(theme::layout()),
@@ -1069,10 +1340,10 @@ impl Desk {
                 KeyCode::Char('h') => self.place_focused(left),
                 KeyCode::Char('l') => self.place_focused(right),
                 KeyCode::Char('j') => {
-                    if !self.unplace_focused() {
-                        if let Some(i) = self.focused() {
-                            self.wins[i].minimized = true;
-                        }
+                    if !self.unplace_focused()
+                        && let Some(i) = self.focused()
+                    {
+                        self.wins[i].minimized = true;
                     }
                 }
                 KeyCode::Char('g') => self.tile(),
@@ -1090,8 +1361,12 @@ impl Desk {
                             _ => (0, 1),
                         };
                         if shift {
-                            r.width = (r.width as i32 + dx).clamp(MIN_W as i32, (d.width - r.x) as i32) as u16;
-                            r.height = (r.height as i32 + dy).clamp(MIN_H as i32, (d.height - r.y) as i32) as u16;
+                            r.width = (r.width as i32 + dx)
+                                .clamp(MIN_W as i32, (d.width - r.x) as i32)
+                                as u16;
+                            r.height = (r.height as i32 + dy)
+                                .clamp(MIN_H as i32, (d.height - r.y) as i32)
+                                as u16;
                         } else {
                             r.x = (r.x as i32 + dx).clamp(0, (d.width - r.width) as i32) as u16;
                             r.y = (r.y as i32 + dy).clamp(0, (d.height - r.height) as i32) as u16;
@@ -1112,7 +1387,12 @@ impl Desk {
         }
         match self.focused() {
             Some(i) => {
-                let app_cursor = self.wins[i].parser.lock().unwrap().screen().application_cursor();
+                let app_cursor = self.wins[i]
+                    .parser
+                    .lock()
+                    .unwrap()
+                    .screen()
+                    .application_cursor();
                 let bytes = key_bytes(&k, app_cursor);
                 self.wins[i].send(&bytes);
             }
@@ -1131,7 +1411,12 @@ impl Desk {
             return;
         }
         if let Some(i) = self.focused() {
-            let bracketed = self.wins[i].parser.lock().unwrap().screen().bracketed_paste();
+            let bracketed = self.wins[i]
+                .parser
+                .lock()
+                .unwrap()
+                .screen()
+                .bracketed_paste();
             let w = &mut self.wins[i];
             if bracketed {
                 w.send(b"\x1b[200~");
@@ -1194,9 +1479,14 @@ impl Desk {
         }
 
         // Topmost window under the pointer. Shift bypasses the app.
-        let under = self.wins.iter().rposition(|w| !w.minimized && w.rect.contains(p));
+        let under = self
+            .wins
+            .iter()
+            .rposition(|w| !w.minimized && w.rect.contains(p));
         let to_app = under.filter(|&i| {
-            !m.modifiers.contains(KeyModifiers::SHIFT) && inner_of(self.wins[i].rect).contains(p) && self.wins[i].wants_mouse()
+            !m.modifiers.contains(KeyModifiers::SHIFT)
+                && inner_of(self.wins[i].rect).contains(p)
+                && self.wins[i].wants_mouse()
         });
 
         match m.kind {
@@ -1219,10 +1509,10 @@ impl Desk {
                 self.drag = None;
             }
             MouseEventKind::Moved => {
-                if let (Some(i), Some(f)) = (to_app, self.focused()) {
-                    if i == f {
-                        self.wins[i].mouse(&m, false);
-                    }
+                if let (Some(i), Some(f)) = (to_app, self.focused())
+                    && i == f
+                {
+                    self.wins[i].mouse(&m, false);
                 }
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
@@ -1247,7 +1537,9 @@ impl Desk {
                         (p.y.saturating_sub(area.y)) as f32 / area.height.max(1) as f32
                     };
                     let tab = &mut self.tabs[self.tab];
-                    if let Some(Node::Split { ratio: r, .. }) = tab.root.as_mut().and_then(|n| n.at_path(path)) {
+                    if let Some(Node::Split { ratio: r, .. }) =
+                        tab.root.as_mut().and_then(|n| n.at_path(path))
+                    {
                         *r = ratio.clamp(0.1, 0.9);
                     }
                     tab.layout = None;
@@ -1270,7 +1562,9 @@ impl Desk {
                 if btn == MouseButton::Left && p.y == self.area.y {
                     if self.hits.start.contains(p) {
                         self.open_menu("");
-                    } else if let Some(&(_, i)) = self.hits.tab_pills.iter().find(|(r, _)| r.contains(p)) {
+                    } else if let Some(&(_, i)) =
+                        self.hits.tab_pills.iter().find(|(r, _)| r.contains(p))
+                    {
                         self.go_tab(i);
                     } else if self.hits.new_tab.contains(p) {
                         self.new_tab();
@@ -1291,13 +1585,20 @@ impl Desk {
                         }
                         Some(_) => self.close_pane(id),
                         None => {
-                            let double = self.last_click.is_some_and(|(t, last)| last == id && t.elapsed() < DOUBLE_CLICK);
-                            self.last_click = if double { None } else { Some((Instant::now(), id)) };
+                            let double = self
+                                .last_click
+                                .is_some_and(|(t, last)| last == id && t.elapsed() < DOUBLE_CLICK);
+                            self.last_click = if double {
+                                None
+                            } else {
+                                Some((Instant::now(), id))
+                            };
                             if double {
                                 let tab = &mut self.tabs[self.tab];
                                 tab.zoom = !tab.zoom;
                                 self.relayout();
-                            } else if let Some(d) = self.dividers.iter().find(|d| d.hit.contains(p)) {
+                            } else if let Some(d) = self.dividers.iter().find(|d| d.hit.contains(p))
+                            {
                                 self.resizing = Some((d.path.clone(), d.area, d.side));
                             }
                         }
@@ -1310,29 +1611,29 @@ impl Desk {
                     }
                     return;
                 }
-                if to_app.is_some() {
-                    if let Some(w) = self.wins.iter_mut().find(|w| w.id == id) {
-                        if w.mouse(&m, false) {
-                            self.captured = Some(id);
-                        }
-                    }
+                if to_app.is_some()
+                    && let Some(w) = self.wins.iter_mut().find(|w| w.id == id)
+                    && w.mouse(&m, false)
+                {
+                    self.captured = Some(id);
                 }
             }
             MouseEventKind::Moved => {
-                if let Some((id, _)) = to_app.filter(|(id, _)| Some(*id) == self.tabs[self.tab].focus) {
-                    if let Some(w) = self.wins.iter_mut().find(|w| w.id == id) {
-                        w.mouse(&m, false);
-                    }
+                if let Some((id, _)) =
+                    to_app.filter(|(id, _)| Some(*id) == self.tabs[self.tab].focus)
+                    && let Some(w) = self.wins.iter_mut().find(|w| w.id == id)
+                {
+                    w.mouse(&m, false);
                 }
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
-                if let Some((id, _)) = pane {
-                    if let Some(w) = self.wins.iter_mut().find(|w| w.id == id) {
-                        if to_app.is_some() {
-                            w.mouse(&m, false);
-                        } else {
-                            scroll_keys(w, &m);
-                        }
+                if let Some((id, _)) = pane
+                    && let Some(w) = self.wins.iter_mut().find(|w| w.id == id)
+                {
+                    if to_app.is_some() {
+                        w.mouse(&m, false);
+                    } else {
+                        scroll_keys(w, &m);
                     }
                 }
             }
@@ -1341,7 +1642,12 @@ impl Desk {
     }
 
     fn menu_mouse(&mut self, m: &MouseEvent, p: Position) {
-        let row = self.hits.menu_rows.iter().find(|(r, _)| r.contains(p)).map(|&(_, i)| i);
+        let row = self
+            .hits
+            .menu_rows
+            .iter()
+            .find(|(r, _)| r.contains(p))
+            .map(|&(_, i)| i);
         match m.kind {
             MouseEventKind::Moved => {
                 if let (Some(i), Some(menu)) = (row, &mut self.menu) {
@@ -1380,7 +1686,11 @@ impl Desk {
             return;
         }
 
-        if let Some(i) = self.wins.iter().rposition(|w| !w.minimized && w.rect.contains(p)) {
+        if let Some(i) = self
+            .wins
+            .iter()
+            .rposition(|w| !w.minimized && w.rect.contains(p))
+        {
             self.raise(i);
             let w = self.wins.last().unwrap();
             let (r, id) = (w.rect, w.id);
@@ -1392,7 +1702,9 @@ impl Desk {
                         self.wins.pop();
                     }
                     None => {
-                        let double = self.last_click.is_some_and(|(t, last)| last == id && t.elapsed() < DOUBLE_CLICK);
+                        let double = self
+                            .last_click
+                            .is_some_and(|(t, last)| last == id && t.elapsed() < DOUBLE_CLICK);
                         if double {
                             self.last_click = None;
                             self.toggle_max();
@@ -1408,17 +1720,19 @@ impl Desk {
             return;
         }
 
-        if let Some(&(_, ai)) = self.hits.icons.iter().find(|(r, _)| r.contains(p)) {
-            if let Some(app) = self.apps.get(ai).cloned() {
-                self.spawn(app);
-            }
+        if let Some(&(_, ai)) = self.hits.icons.iter().find(|(r, _)| r.contains(p))
+            && let Some(app) = self.apps.get(ai).cloned()
+        {
+            self.spawn(app);
         }
     }
 
     fn drag_to(&mut self, p: Position) {
         let d = self.desktop();
         let (left, right) = self.halves();
-        let (Some(drag), Some(w)) = (&self.drag, self.wins.last_mut()) else { return };
+        let (Some(drag), Some(w)) = (&self.drag, self.wins.last_mut()) else {
+            return;
+        };
         let mut r = w.rect;
         match drag {
             Drag::Move(dx) => {
@@ -1470,7 +1784,11 @@ impl Desk {
         draw_wallpaper(buf, self.area);
 
         if theme::widget() && d.width > WIDGET_W + 30 && d.height > WIDGET_H + 4 {
-            clock_widget(buf, Rect::new(d.right() - WIDGET_W - 3, d.y + 1, WIDGET_W, WIDGET_H), d);
+            clock_widget(
+                buf,
+                Rect::new(d.right() - WIDGET_W - 3, d.y + 1, WIDGET_W, WIDGET_H),
+                d,
+            );
         }
 
         // desktop icons
@@ -1490,10 +1808,28 @@ impl Desk {
             let chip = format!(" {} ", app.icon());
             let cw = width(&chip) + 2;
             let bg = if hovered { t.surface1 } else { t.surface0 };
-            pill(buf, r.x + (12 - cw) / 2, r.y, &chip, acc[i % acc.len()], bg, true);
+            pill(
+                buf,
+                r.x + (12 - cw) / 2,
+                r.y,
+                &chip,
+                acc[i % acc.len()],
+                bg,
+                true,
+            );
             let label = ellipsize(&app.name, 12);
             let st = Style::new().fg(c(if hovered { t.text } else { t.subtext1 }));
-            put(buf, r.x + (12 - width(&label)) / 2, r.y + 1, &label, if hovered { st.add_modifier(Modifier::BOLD) } else { st });
+            put(
+                buf,
+                r.x + (12 - width(&label)) / 2,
+                r.y + 1,
+                &label,
+                if hovered {
+                    st.add_modifier(Modifier::BOLD)
+                } else {
+                    st
+                },
+            );
             self.hits.icons.push((r, i));
             y += 4;
         }
@@ -1505,7 +1841,11 @@ impl Desk {
         let focus = self.focused();
         for (i, w) in self.wins.iter().enumerate() {
             if !w.minimized {
-                let hover = if self.menu.is_none() { self.hover } else { None };
+                let hover = if self.menu.is_none() {
+                    self.hover
+                } else {
+                    None
+                };
                 draw_window(buf, w, Some(i) == focus, d, hover, false);
             }
         }
@@ -1550,7 +1890,11 @@ impl Desk {
             }
         }
         self.draw_bar(buf);
-        let hover = if self.menu.is_none() { self.hover } else { None };
+        let hover = if self.menu.is_none() {
+            self.hover
+        } else {
+            None
+        };
         let focus_id = focus.map(|i| self.wins[i].id);
         let focus_id = focus_id.or(self.tabs[self.tab].focus);
         for &(id, r) in &self.panes {
@@ -1561,10 +1905,19 @@ impl Desk {
             }
         }
         if self.panes.is_empty() {
-            let lines = [("No panes here", t.text), ("Alt+T  new terminal     Alt+Space  search", t.overlay1)];
+            let lines = [
+                ("No panes here", t.text),
+                ("Alt+T  new terminal     Alt+Space  search", t.overlay1),
+            ];
             for (i, (text, col)) in lines.iter().enumerate() {
                 let x = d.x + d.width.saturating_sub(width(text)) / 2;
-                put(buf, x, d.y + d.height / 2 + i as u16 * 2, text, Style::new().fg(c(*col)));
+                put(
+                    buf,
+                    x,
+                    d.y + d.height / 2 + i as u16 * 2,
+                    text,
+                    Style::new().fg(c(*col)),
+                );
             }
         }
     }
@@ -1581,7 +1934,13 @@ impl Desk {
         }
         let open = self.menu.is_some();
         let start = Rect::new(a.x + 1, y, 5, 1);
-        let (sfg, sbg) = if open { (t.crust, t.mauve) } else if self.hovered(start) { (t.mauve, t.surface1) } else { (t.mauve, t.surface0) };
+        let (sfg, sbg) = if open {
+            (t.crust, t.mauve)
+        } else if self.hovered(start) {
+            (t.mauve, t.surface1)
+        } else {
+            (t.mauve, t.surface0)
+        };
         self.hits.start = pill(buf, a.x + 1, y, " ◆ ", sfg, sbg, true);
 
         // right side: layout and clock
@@ -1599,13 +1958,23 @@ impl Desk {
         let right_w = width(&layout) + 2 + 3 + width(&date) + 2 + width(&time) + 1;
         let rx = a.right().saturating_sub(right_w);
         let lr = Rect::new(rx, y, width(&layout) + 2, 1);
-        let lbg = if self.hovered(lr) { t.surface1 } else { t.surface0 };
+        let lbg = if self.hovered(lr) {
+            t.surface1
+        } else {
+            t.surface0
+        };
         self.hits.layout = pill(buf, rx, y, &layout, t.sapphire, lbg, false);
         let mut x = rx + width(&layout) + 2 + 1;
         put(buf, x, y, "│", Style::new().fg(c(t.surface1)));
         x += 2;
         put(buf, x, y, &date, Style::new().fg(c(t.subtext0)));
-        put(buf, x + width(&date) + 2, y, &time, Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD));
+        put(
+            buf,
+            x + width(&date) + 2,
+            y,
+            &time,
+            Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD),
+        );
 
         // tabs
         self.hits.tab_pills.clear();
@@ -1636,7 +2005,11 @@ impl Desk {
             x += lw + 1;
         }
         let plus = Rect::new(x, y, 5, 1);
-        let pbg = if self.hovered(plus) { t.surface1 } else { t.mantle };
+        let pbg = if self.hovered(plus) {
+            t.surface1
+        } else {
+            t.mantle
+        };
         self.hits.new_tab = pill(buf, x, y, " + ", t.overlay1, pbg, false);
     }
 
@@ -1659,8 +2032,16 @@ impl Desk {
         let focus_id = self.focused().map(|i| self.wins[i].id);
         let mut order: Vec<&Win> = self.wins.iter().collect();
         order.sort_by_key(|w| w.id);
-        let tasks: Vec<(String, usize, bool)> =
-            order.iter().map(|w| (format!(" {}  {} ", w.icon(), ellipsize(&w.name, 14)), w.id, w.minimized)).collect();
+        let tasks: Vec<(String, usize, bool)> = order
+            .iter()
+            .map(|w| {
+                (
+                    format!(" {}  {} ", w.icon(), ellipsize(&w.name, 14)),
+                    w.id,
+                    w.minimized,
+                )
+            })
+            .collect();
         let tasks_w: u16 = tasks.iter().map(|(l, ..)| width(l) + 3).sum();
 
         let want = 2 + 2 + 5 + 2 + tasks_w + 3 + clock_w + 2;
@@ -1695,10 +2076,26 @@ impl Desk {
             } else if self.urgent.contains(&id) {
                 pill(buf, x, y, &label, t.crust, t.peach, true);
             } else if minimized && !hovered {
-                put(buf, x + 1, y, &label, Style::new().fg(c(t.overlay0)).add_modifier(Modifier::ITALIC));
+                put(
+                    buf,
+                    x + 1,
+                    y,
+                    &label,
+                    Style::new()
+                        .fg(c(t.overlay0))
+                        .add_modifier(Modifier::ITALIC),
+                );
             } else {
                 let bg = if hovered { t.surface1 } else { t.surface0 };
-                pill(buf, x, y, &label, if hovered { t.text } else { t.subtext1 }, bg, false);
+                pill(
+                    buf,
+                    x,
+                    y,
+                    &label,
+                    if hovered { t.text } else { t.subtext1 },
+                    bg,
+                    false,
+                );
             }
             self.hits.tasks.push((rect, id));
             x += lw + 1;
@@ -1706,11 +2103,19 @@ impl Desk {
 
         put(buf, clock_x - 2, y, "│", Style::new().fg(c(t.surface1)));
         put(buf, clock_x, y, &date, Style::new().fg(c(t.subtext0)));
-        put(buf, clock_x + width(&date) + 2, y, &time, Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD));
+        put(
+            buf,
+            clock_x + width(&date) + 2,
+            y,
+            &time,
+            Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD),
+        );
     }
 
     fn draw_toast(&mut self, buf: &mut Buffer) {
-        let Some((msg, at, dur)) = &self.toast else { return };
+        let Some((msg, at, dur)) = &self.toast else {
+            return;
+        };
         if at.elapsed() > *dur {
             self.toast = None;
             return;
@@ -1723,13 +2128,21 @@ impl Desk {
             return;
         }
         let x = a.x + (a.width - tw) / 2;
-        let y = if self.tiling { a.bottom().saturating_sub(3) } else { a.bottom().saturating_sub(DOCK_H + 2) };
+        let y = if self.tiling {
+            a.bottom().saturating_sub(3)
+        } else {
+            a.bottom().saturating_sub(DOCK_H + 2)
+        };
         pill(buf, x, y, &text, t.text, t.surface0, false);
     }
 
     fn draw_menu(&mut self, buf: &mut Buffer) {
         let t = th();
-        let query_now = self.menu.as_ref().map(|m| m.query.clone()).unwrap_or_default();
+        let query_now = self
+            .menu
+            .as_ref()
+            .map(|m| m.query.clone())
+            .unwrap_or_default();
         self.finder.search(&query_now);
         let items = self.filtered();
         let a = self.area;
@@ -1737,7 +2150,11 @@ impl Desk {
         let searching = !query_now.trim().is_empty();
         // wide, Spotlight-like, when there is room for a preview
         let wide = searching && a.width >= 100;
-        let w = if wide { 128.min(a.width.saturating_sub(6)) } else { 62.min(a.width.saturating_sub(4)) };
+        let w = if wide {
+            128.min(a.width.saturating_sub(6))
+        } else {
+            62.min(a.width.saturating_sub(4))
+        };
         // one display row per item, plus a header row where a section starts
         let mut lines: Vec<Option<usize>> = Vec::new(); // None = header
         let mut heads: Vec<Group> = Vec::new();
@@ -1750,13 +2167,21 @@ impl Desk {
         }
         let max_rows = (d.height.saturating_sub(8) as usize).clamp(3, if wide { 22 } else { 12 });
         // the wide panel keeps its height so the preview has room
-        let rows = if wide { max_rows.min(18) } else { lines.len().clamp(1, max_rows) };
+        let rows = if wide {
+            max_rows.min(18)
+        } else {
+            lines.len().clamp(1, max_rows)
+        };
         let h = rows as u16 + 6;
         let menu = self.menu.as_mut().unwrap();
         menu.sel = menu.sel.min(items.len().saturating_sub(1));
         let sel_line = lines.iter().position(|l| *l == Some(menu.sel)).unwrap_or(0);
         // keep the section header of the selection in view too
-        let top = if sel_line > 0 && lines[sel_line - 1].is_none() { sel_line - 1 } else { sel_line };
+        let top = if sel_line > 0 && lines[sel_line - 1].is_none() {
+            sel_line - 1
+        } else {
+            sel_line
+        };
         if top < menu.scroll {
             menu.scroll = top;
         } else if sel_line >= menu.scroll + rows {
@@ -1764,8 +2189,14 @@ impl Desk {
         }
         menu.scroll = menu.scroll.min(lines.len().saturating_sub(rows));
         let k = ease_out(menu.opened.elapsed().as_secs_f32() * 1000.0 / MENU_MS);
-        let y = (d.height / 6).min(if wide { d.height / 8 } else { u16::MAX }) + ((1.0 - k) * 2.0) as u16;
-        let r = Rect::new(a.x + (a.width - w) / 2, y.min(d.bottom().saturating_sub(h)), w, h.min(d.height));
+        let y = (d.height / 6).min(if wide { d.height / 8 } else { u16::MAX })
+            + ((1.0 - k) * 2.0) as u16;
+        let r = Rect::new(
+            a.x + (a.width - w) / 2,
+            y.min(d.bottom().saturating_sub(h)),
+            w,
+            h.min(d.height),
+        );
         self.hits.menu = r;
         let (query, sel, scroll) = (menu.query.clone(), menu.sel, menu.scroll);
 
@@ -1774,29 +2205,81 @@ impl Desk {
         let gl = |x: u16, y: u16| glass[((y - r.y) * r.width + (x - r.x)) as usize];
 
         // search field
-        put(buf, r.x + 3, r.y + 1, icon("❯", "\u{f002}"), Style::new().fg(c(t.mauve)).add_modifier(Modifier::BOLD));
+        put(
+            buf,
+            r.x + 3,
+            r.y + 1,
+            icon("❯", "\u{f002}"),
+            Style::new().fg(c(t.mauve)).add_modifier(Modifier::BOLD),
+        );
         if query.is_empty() {
-            put(buf, r.x + 7, r.y + 1, "Search apps, files, windows and settings…", Style::new().fg(c(t.overlay0)));
+            put(
+                buf,
+                r.x + 7,
+                r.y + 1,
+                "Search apps, files, windows and settings…",
+                Style::new().fg(c(t.overlay0)),
+            );
         } else {
-            put(buf, r.x + 6, r.y + 1, &query, Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD));
+            put(
+                buf,
+                r.x + 6,
+                r.y + 1,
+                &query,
+                Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD),
+            );
         }
-        put(buf, r.x + 6 + width(&query), r.y + 1, "▏", Style::new().fg(c(t.rosewater)));
+        put(
+            buf,
+            r.x + 6 + width(&query),
+            r.y + 1,
+            "▏",
+            Style::new().fg(c(t.rosewater)),
+        );
         if searching {
             let note = if self.finder.indexing() {
                 format!("indexing… {} files", self.finder.file_count())
             } else {
                 format!("{} files", self.finder.file_count())
             };
-            put(buf, r.right() - 3 - width(&note), r.y + 1, &note, Style::new().fg(c(t.overlay0)));
+            put(
+                buf,
+                r.right() - 3 - width(&note),
+                r.y + 1,
+                &note,
+                Style::new().fg(c(t.overlay0)),
+            );
         }
-        put(buf, r.x + 1, r.y + 2, &"─".repeat(r.width as usize - 2), Style::new().fg(c(t.surface1)));
+        put(
+            buf,
+            r.x + 1,
+            r.y + 2,
+            &"─".repeat(r.width as usize - 2),
+            Style::new().fg(c(t.surface1)),
+        );
 
         // list on the left, preview on the right
-        let list_w = if wide { (r.width * 2 / 5).max(40) } else { r.width - 2 };
+        let list_w = if wide {
+            (r.width * 2 / 5).max(40)
+        } else {
+            r.width - 2
+        };
         self.hits.menu_rows.clear();
         if items.is_empty() {
-            let msg = if self.finder.indexing() { "Looking…" } else { "No matches" };
-            put(buf, r.x + 7, r.y + 3, msg, Style::new().fg(c(t.overlay1)).add_modifier(Modifier::ITALIC));
+            let msg = if self.finder.indexing() {
+                "Looking…"
+            } else {
+                "No matches"
+            };
+            put(
+                buf,
+                r.x + 7,
+                r.y + 3,
+                msg,
+                Style::new()
+                    .fg(c(t.overlay1))
+                    .add_modifier(Modifier::ITALIC),
+            );
         }
         let mut head = heads.iter();
         for (li, entry) in lines.iter().enumerate() {
@@ -1805,7 +2288,13 @@ impl Desk {
                 if li >= scroll && li < scroll + rows {
                     let ry = r.y + 3 + (li - scroll) as u16;
                     if let Some(g) = g {
-                        put(buf, r.x + 3, ry, g.title(), Style::new().fg(c(t.overlay1)).add_modifier(Modifier::BOLD));
+                        put(
+                            buf,
+                            r.x + 3,
+                            ry,
+                            g.title(),
+                            Style::new().fg(c(t.overlay1)).add_modifier(Modifier::BOLD),
+                        );
                     }
                 }
                 continue;
@@ -1826,13 +2315,21 @@ impl Desk {
                 }
                 put(buf, line.x, ry, "▌", Style::new().fg(c(t.mauve)));
             }
-            put(buf, r.x + 3, ry, &format!("{:>2}", it.glyph), Style::new().fg(c(it.accent)).add_modifier(Modifier::BOLD));
+            put(
+                buf,
+                r.x + 3,
+                ry,
+                &format!("{:>2}", it.glyph),
+                Style::new().fg(c(it.accent)).add_modifier(Modifier::BOLD),
+            );
             let hint = ellipsize(&it.hint, (list_w as usize / 2).saturating_sub(4));
             let room = (list_w as usize).saturating_sub(10 + width(&hint) as usize);
             let label = ellipsize(&it.label, room);
             for (ci, ch) in label.chars().enumerate() {
                 let st = if matched.contains(&ci) {
-                    Style::new().fg(c(t.mauve)).add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+                    Style::new()
+                        .fg(c(t.mauve))
+                        .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
                 } else if selected {
                     Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD)
                 } else {
@@ -1841,14 +2338,25 @@ impl Desk {
                 put(buf, r.x + 7 + ci as u16, ry, &ch.to_string(), st);
             }
             let hint_st = Style::new().fg(c(if selected { t.subtext0 } else { t.overlay0 }));
-            put(buf, line.right().saturating_sub(2 + width(&hint)), ry, &hint, hint_st);
+            put(
+                buf,
+                line.right().saturating_sub(2 + width(&hint)),
+                ry,
+                &hint,
+                hint_st,
+            );
         }
         if wide {
             let px = r.x + 1 + list_w + 1;
             for yy in r.y + 3..r.bottom() - 2 {
                 put(buf, px, yy, "│", Style::new().fg(c(t.surface1)));
             }
-            let pane = Rect::new(px + 2, r.y + 3, r.right().saturating_sub(px + 4), rows as u16);
+            let pane = Rect::new(
+                px + 2,
+                r.y + 3,
+                r.right().saturating_sub(px + 4),
+                rows as u16,
+            );
             if let Some((it, _)) = items.get(sel) {
                 self.draw_preview(buf, pane, it);
             }
@@ -1856,11 +2364,21 @@ impl Desk {
 
         // footer
         let more = lines.len().saturating_sub(scroll + rows);
-        let mut footer = if searching { "↑↓ select   ⏎ open   ⌥⏎ view   ^T new tab   esc close".to_string() } else { "↑↓ select   ⏎ open   esc close".to_string() };
+        let mut footer = if searching {
+            "↑↓ select   ⏎ open   ⌥⏎ view   ^T new tab   esc close".to_string()
+        } else {
+            "↑↓ select   ⏎ open   esc close".to_string()
+        };
         if more > 0 {
             footer.push_str(&format!("   +{more} more"));
         }
-        put(buf, r.x + 3, r.bottom() - 2, &footer, Style::new().fg(c(t.overlay0)));
+        put(
+            buf,
+            r.x + 3,
+            r.bottom() - 2,
+            &footer,
+            Style::new().fg(c(t.overlay0)),
+        );
     }
 
     /// The right-hand panel of the search: a highlighted peek at a file, or
@@ -1871,17 +2389,44 @@ impl Desk {
             return;
         }
         let Action::OpenFile(rel) = &it.action else {
-            put(buf, r.x, r.y, &format!("{}  {}", it.glyph, ellipsize(&it.label, r.width as usize - 4)), Style::new().fg(c(it.accent)).add_modifier(Modifier::BOLD));
+            put(
+                buf,
+                r.x,
+                r.y,
+                &format!(
+                    "{}  {}",
+                    it.glyph,
+                    ellipsize(&it.label, r.width as usize - 4)
+                ),
+                Style::new().fg(c(it.accent)).add_modifier(Modifier::BOLD),
+            );
             let what = match it.group {
                 Group::Apps => "Open this app. ^T opens it in a new tab.",
                 Group::Windows => "Switch to this window.",
                 Group::Settings => "Run this action or change this setting.",
                 Group::Files => "",
             };
-            put(buf, r.x, r.y + 2, &ellipsize(what, r.width as usize), Style::new().fg(c(t.subtext0)));
+            put(
+                buf,
+                r.x,
+                r.y + 2,
+                &ellipsize(what, r.width as usize),
+                Style::new().fg(c(t.subtext0)),
+            );
             if let Action::Launch(i) = it.action {
-                let cmd = self.apps.get(i).map(|a| a.cmd.join(" ")).filter(|c| !c.is_empty()).unwrap_or_else(|| "your shell".into());
-                put(buf, r.x, r.y + 3, &ellipsize(&format!("$ {cmd}"), r.width as usize), Style::new().fg(c(t.overlay1)));
+                let cmd = self
+                    .apps
+                    .get(i)
+                    .map(|a| a.cmd.join(" "))
+                    .filter(|c| !c.is_empty())
+                    .unwrap_or_else(|| "your shell".into());
+                put(
+                    buf,
+                    r.x,
+                    r.y + 3,
+                    &ellipsize(&format!("$ {cmd}"), r.width as usize),
+                    Style::new().fg(c(t.overlay1)),
+                );
             }
             return;
         };
@@ -1889,8 +2434,14 @@ impl Desk {
             let path = self.finder.path(rel);
             let (lang, lines) = match syntax::read_text(&path, 64 * 1024) {
                 Ok(Some(text)) => {
-                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    (syntax::language(&name, &text), syntax::highlight(&name, &text, 120))
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    (
+                        syntax::language(&name, &text),
+                        syntax::highlight(&name, &text, 120),
+                    )
                 }
                 Ok(None) => ("binary".into(), Vec::new()),
                 Err(e) => (e.to_string(), Vec::new()),
@@ -1899,11 +2450,29 @@ impl Desk {
         }
         let (_, lang, lines) = self.preview.as_ref().unwrap();
         let title = format!("{}  {}", it.label, lang);
-        put(buf, r.x, r.y, &ellipsize(&title, r.width as usize), Style::new().fg(c(t.subtext0)).add_modifier(Modifier::BOLD));
+        put(
+            buf,
+            r.x,
+            r.y,
+            &ellipsize(&title, r.width as usize),
+            Style::new().fg(c(t.subtext0)).add_modifier(Modifier::BOLD),
+        );
         if lines.is_empty() {
-            put(buf, r.x, r.y + 2, "No preview", Style::new().fg(c(t.overlay1)).add_modifier(Modifier::ITALIC));
+            put(
+                buf,
+                r.x,
+                r.y + 2,
+                "No preview",
+                Style::new()
+                    .fg(c(t.overlay1))
+                    .add_modifier(Modifier::ITALIC),
+            );
         }
-        for (i, line) in lines.iter().take(r.height.saturating_sub(2) as usize).enumerate() {
+        for (i, line) in lines
+            .iter()
+            .take(r.height.saturating_sub(2) as usize)
+            .enumerate()
+        {
             let y = r.y + 2 + i as u16;
             let mut x = r.x;
             for (cat, text) in line {
@@ -1934,15 +2503,36 @@ impl Desk {
         let sel = self.picker.unwrap_or(0);
         let n = LAYOUTS.len() + 1;
         let (tw, th_) = (16u16, 9u16); // one choice: 7-row diagram, gap, label
-        let per_row = if a.width >= n as u16 * (tw + 1) + 8 { n } else { 3 };
+        let per_row = if a.width >= n as u16 * (tw + 1) + 8 {
+            n
+        } else {
+            3
+        };
         let rows = n.div_ceil(per_row) as u16;
         let w = (per_row as u16 * (tw + 1) + 5).min(a.width);
         let h = (rows * th_ + 6).min(a.height);
-        let r = Rect::new(a.x + (a.width - w) / 2, a.y + a.height.saturating_sub(h) / 2, w, h);
+        let r = Rect::new(
+            a.x + (a.width - w) / 2,
+            a.y + a.height.saturating_sub(h) / 2,
+            w,
+            h,
+        );
         glow(buf, r, a, t.mauve, 0.08);
         card(buf, r, a, 0.92, t.surface2);
-        put(buf, r.x + 3, r.y + 1, "Welcome to tuidesk", Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD));
-        put(buf, r.x + 3, r.y + 2, "How should your terminals share the screen?", Style::new().fg(c(t.subtext0)));
+        put(
+            buf,
+            r.x + 3,
+            r.y + 1,
+            "Welcome to tuidesk",
+            Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD),
+        );
+        put(
+            buf,
+            r.x + 3,
+            r.y + 2,
+            "How should your terminals share the screen?",
+            Style::new().fg(c(t.subtext0)),
+        );
         self.hits.picks.clear();
         for i in 0..n {
             let (col, row) = ((i % per_row) as u16, (i / per_row) as u16);
@@ -1961,18 +2551,41 @@ impl Desk {
                     node.layout(diagram, &mut panes, &mut Vec::new(), &mut Vec::new());
                 }
                 for (id, pr) in panes {
-                    let fill = if id == 0 && on { Some(lerp(t.base, t.mauve, 0.22)) } else { None };
+                    let fill = if id == 0 && on {
+                        Some(lerp(t.base, t.mauve, 0.22))
+                    } else {
+                        None
+                    };
                     mini_box(buf, pr, edge, fill);
                 }
             } else {
                 // the desktop: overlapping windows over a wallpaper
                 mini_box(buf, Rect::new(diagram.x, diagram.y + 1, 10, 4), edge, None);
-                mini_box(buf, Rect::new(diagram.x + 5, diagram.y + 3, 11, 4), edge, on.then(|| lerp(t.base, t.mauve, 0.22)));
+                mini_box(
+                    buf,
+                    Rect::new(diagram.x + 5, diagram.y + 3, 11, 4),
+                    edge,
+                    on.then(|| lerp(t.base, t.mauve, 0.22)),
+                );
             }
-            let name = if i < LAYOUTS.len() { LAYOUTS[i] } else { "Desktop" };
+            let name = if i < LAYOUTS.len() {
+                LAYOUTS[i]
+            } else {
+                "Desktop"
+            };
             let label = format!("{} {}", i + 1, name);
-            let st = if on { Style::new().fg(c(t.mauve)).add_modifier(Modifier::BOLD) } else { Style::new().fg(c(t.subtext1)) };
-            put(buf, cell.x + (tw.saturating_sub(width(&label))) / 2, cell.y + 7, &label, st);
+            let st = if on {
+                Style::new().fg(c(t.mauve)).add_modifier(Modifier::BOLD)
+            } else {
+                Style::new().fg(c(t.subtext1))
+            };
+            put(
+                buf,
+                cell.x + (tw.saturating_sub(width(&label))) / 2,
+                cell.y + 7,
+                &label,
+                st,
+            );
         }
         put(
             buf,
@@ -2026,14 +2639,35 @@ impl Desk {
             ("Double-click title", "Maximise / restore"),
             ("Shift+mouse", "Bypass the app, manage the window"),
         ];
-        let keys = if self.tiling { tiling_keys } else { desktop_keys };
+        let keys = if self.tiling {
+            tiling_keys
+        } else {
+            desktop_keys
+        };
         let w = 58.min(a.width.saturating_sub(2));
         let h = (keys.len() as u16 + 4).min(a.height);
-        let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height.saturating_sub(h)) / 2, w, h);
+        let r = Rect::new(
+            a.x + (a.width - w) / 2,
+            a.y + (a.height.saturating_sub(h)) / 2,
+            w,
+            h,
+        );
         glow(buf, r, a, t.mauve, 0.06);
         card(buf, r, a, 0.82, t.surface2);
-        put(buf, r.x + 3, r.y + 1, "Keyboard shortcuts", Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD));
-        put(buf, r.right() - 17, r.y + 1, "any key closes", Style::new().fg(c(t.overlay0)));
+        put(
+            buf,
+            r.x + 3,
+            r.y + 1,
+            "Keyboard shortcuts",
+            Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD),
+        );
+        put(
+            buf,
+            r.right() - 17,
+            r.y + 1,
+            "any key closes",
+            Style::new().fg(c(t.overlay0)),
+        );
         for (i, (k, v)) in keys.iter().enumerate() {
             let y = r.y + 3 + i as u16;
             put(buf, r.x + 3, y, k, Style::new().fg(c(t.mauve)));
@@ -2048,7 +2682,10 @@ fn app_keywords(a: &AppEntry) -> String {
     if a.name == "Find file" {
         return "fzf search files".into();
     }
-    a.cmd.first().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).unwrap_or_else(|| "shell terminal".into())
+    a.cmd
+        .first()
+        .map(|p| p.rsplit('/').next().unwrap_or(p).to_string())
+        .unwrap_or_else(|| "shell terminal".into())
 }
 
 /// A small rounded box for the layout diagrams, optionally filled.
@@ -2059,7 +2696,12 @@ fn mini_box(buf: &mut Buffer, r: Rect, edge: Rgb, fill: Option<Rgb>) {
     let st = Style::new().fg(c(edge));
     for y in r.top()..r.bottom() {
         for x in r.left()..r.right() {
-            let (top, bottom, left, right) = (y == r.top(), y == r.bottom() - 1, x == r.left(), x == r.right() - 1);
+            let (top, bottom, left, right) = (
+                y == r.top(),
+                y == r.bottom() - 1,
+                x == r.left(),
+                x == r.right() - 1,
+            );
             let ch = match (top, bottom, left, right) {
                 (true, _, true, _) => "╭",
                 (true, _, _, true) => "╮",
@@ -2081,7 +2723,10 @@ fn mini_box(buf: &mut Buffer, r: Rect, edge: Rgb, fill: Option<Rgb>) {
 
 /// An icon for a file, by its extension.
 fn file_icon(name: &str) -> &'static str {
-    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
     let (plain, nerd) = match ext.as_str() {
         "py" => ("λ", "\u{e73c}"),
         "rs" => ("≡", "\u{e7a8}"),
@@ -2113,7 +2758,12 @@ fn editor_command(file: &str) -> Vec<String> {
     let path = std::path::Path::new(file);
     match (path.parent(), path.file_name()) {
         (Some(dir), Some(name)) if !dir.as_os_str().is_empty() => {
-            let mut sh = vec!["sh".into(), "-c".into(), "cd \"$1\" && shift && exec \"$@\"".into(), "sh".into()];
+            let mut sh = vec![
+                "sh".into(),
+                "-c".into(),
+                "cd \"$1\" && shift && exec \"$@\"".into(),
+                "sh".into(),
+            ];
             sh.push(dir.to_string_lossy().into_owned());
             cmd.push(name.to_string_lossy().into_owned());
             sh.extend(cmd);
@@ -2131,7 +2781,10 @@ fn editor_command(file: &str) -> Vec<String> {
 fn scroll_keys(w: &mut Win, m: &MouseEvent) {
     let (alt_screen, app_cursor) = {
         let p = w.parser.lock().unwrap();
-        (p.screen().alternate_screen(), p.screen().application_cursor())
+        (
+            p.screen().alternate_screen(),
+            p.screen().application_cursor(),
+        )
     };
     if alt_screen {
         let up = matches!(m.kind, MouseEventKind::ScrollUp);
@@ -2201,9 +2854,13 @@ fn main() -> io::Result<()> {
             let rest: Vec<String> = std::env::args().skip(2).skip_while(|a| a == "--").collect();
             return fonts::open_window(&rest);
         }
+        Some("-V" | "--version") => {
+            println!("tuidesk {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
         Some("-h" | "--help") => {
             println!(
-                "tuidesk — a desktop in your terminal\n\n  tuidesk                 start in the mode you used last (tiling at first)\n  tuidesk --tiles         start in tiling mode (splits, layouts, tabs)\n  tuidesk --desktop       start on the floating desktop\n  tuidesk --window [CMD]  open in a new terminal window with the bundled font\n                          (CMD instead of tuidesk, e.g.  ssh -t host tuidesk)\n  tuidesk view FILE       read a file with syntax colours (--print: to stdout)\n  tuidesk --install-font  install the bundled JetBrains Mono Nerd Font and a menu entry\n"
+                "tuidesk — a desktop in your terminal\n\n  tuidesk                 start in the mode you used last (tiling at first)\n  tuidesk --tiles         start in tiling mode (splits, layouts, tabs)\n  tuidesk --desktop       start on the floating desktop\n  tuidesk --window [CMD]  open in a new terminal window with the bundled font\n                          (CMD instead of tuidesk, e.g.  ssh -t host tuidesk)\n  tuidesk view FILE       read a file with syntax colours (--print: to stdout)\n  tuidesk --install-font  install the bundled JetBrains Mono Nerd Font and a menu entry\n  tuidesk --version       print the version\n"
             );
             return Ok(());
         }
@@ -2217,7 +2874,10 @@ fn main() -> io::Result<()> {
     }
     let mut term = ratatui::init();
     execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
-    let res = run(&mut term, tools_error.map(|e| format!("Could not set up micro and fzf: {e}")));
+    let res = run(
+        &mut term,
+        tools_error.map(|e| format!("Could not set up micro and fzf: {e}")),
+    );
     execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste)?;
     ratatui::restore();
     res
@@ -2230,7 +2890,9 @@ mod tests {
     #[test]
     fn fuzzy_prefers_word_starts_and_runs() {
         let (a, _) = fuzzy("ter", "Terminal").unwrap();
-        let b = fuzzy("ter", "Switch to Monitor").map(|m| m.0).unwrap_or(i32::MIN);
+        let b = fuzzy("ter", "Switch to Monitor")
+            .map(|m| m.0)
+            .unwrap_or(i32::MIN);
         assert!(a > b);
         assert_eq!(fuzzy("tml", "Terminal").unwrap().1, vec![0, 3, 7]); // T·e·r·m·i·n·a·l
         assert!(fuzzy("xyz", "Terminal").is_none());

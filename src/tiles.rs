@@ -10,7 +10,12 @@ pub enum Node {
     Leaf(usize),
     /// `side`: the two halves sit side by side (else stacked); `ratio` is
     /// the first half's share.
-    Split { side: bool, ratio: f32, a: Box<Node>, b: Box<Node> },
+    Split {
+        side: bool,
+        ratio: f32,
+        a: Box<Node>,
+        b: Box<Node>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,11 +38,27 @@ pub struct Divider {
 
 fn cut(r: Rect, side: bool, ratio: f32) -> (Rect, Rect) {
     let len = if side { r.width } else { r.height };
-    let first = ((len as f32 * ratio).round() as u16).min(len.saturating_sub(1)).max(len.min(1));
+    let first = ((len as f32 * ratio).round() as u16)
+        .min(len.saturating_sub(1))
+        .max(len.min(1));
     if side {
-        (Rect { width: first, ..r }, Rect { x: r.x + first, width: len - first, ..r })
+        (
+            Rect { width: first, ..r },
+            Rect {
+                x: r.x + first,
+                width: len - first,
+                ..r
+            },
+        )
     } else {
-        (Rect { height: first, ..r }, Rect { y: r.y + first, height: len - first, ..r })
+        (
+            Rect { height: first, ..r },
+            Rect {
+                y: r.y + first,
+                height: len - first,
+                ..r
+            },
+        )
     }
 }
 
@@ -76,7 +97,12 @@ impl Node {
     pub fn split(&mut self, at: usize, id: usize, side: bool) -> bool {
         match self {
             Node::Leaf(x) if *x == at => {
-                *self = Node::Split { side, ratio: 0.5, a: Box::new(Node::Leaf(at)), b: Box::new(Node::Leaf(id)) };
+                *self = Node::Split {
+                    side,
+                    ratio: 0.5,
+                    a: Box::new(Node::Leaf(at)),
+                    b: Box::new(Node::Leaf(id)),
+                };
                 true
             }
             Node::Leaf(_) => false,
@@ -85,7 +111,13 @@ impl Node {
     }
 
     /// Pane rects inside `r`, and the dividers between them.
-    pub fn layout(&self, r: Rect, panes: &mut Vec<(usize, Rect)>, divs: &mut Vec<Divider>, path: &mut Vec<bool>) {
+    pub fn layout(
+        &self,
+        r: Rect,
+        panes: &mut Vec<(usize, Rect)>,
+        divs: &mut Vec<Divider>,
+        path: &mut Vec<bool>,
+    ) {
         match self {
             Node::Leaf(id) => panes.push((*id, r)),
             Node::Split { side, ratio, a, b } => {
@@ -95,7 +127,12 @@ impl Node {
                 } else {
                     Rect::new(r.x, rb.y.saturating_sub(1), r.width, 2)
                 };
-                divs.push(Divider { path: path.clone(), hit, area: r, side: *side });
+                divs.push(Divider {
+                    path: path.clone(),
+                    hit,
+                    area: r,
+                    side: *side,
+                });
                 path.push(false);
                 a.layout(ra, panes, divs, path);
                 path.pop();
@@ -109,14 +146,24 @@ impl Node {
     pub fn at_path(&mut self, path: &[bool]) -> Option<&mut Node> {
         match (path.split_first(), self) {
             (None, n) => Some(n),
-            (Some((&second, rest)), Node::Split { a, b, .. }) => (if second { b } else { a }).at_path(rest),
+            (Some((&second, rest)), Node::Split { a, b, .. }) => {
+                (if second { b } else { a }).at_path(rest)
+            }
             _ => None,
         }
     }
 
     /// Move the nearest divider of the given orientation around pane `id`.
     pub fn nudge(&mut self, id: usize, side: bool, delta: f32) -> bool {
-        let Node::Split { side: s, ratio, a, b } = self else { return false };
+        let Node::Split {
+            side: s,
+            ratio,
+            a,
+            b,
+        } = self
+        else {
+            return false;
+        };
         let child = if a.contains(id) {
             a
         } else if b.contains(id) {
@@ -161,7 +208,12 @@ pub fn remove(node: Node, id: usize) -> Option<Node> {
     match node {
         Node::Leaf(x) => (x != id).then_some(Node::Leaf(x)),
         Node::Split { side, ratio, a, b } => match (remove(*a, id), remove(*b, id)) {
-            (Some(a), Some(b)) => Some(Node::Split { side, ratio, a: Box::new(a), b: Box::new(b) }),
+            (Some(a), Some(b)) => Some(Node::Split {
+                side,
+                ratio,
+                a: Box::new(a),
+                b: Box::new(b),
+            }),
             (one, other) => one.or(other),
         },
     }
@@ -174,7 +226,12 @@ fn chain(mut nodes: Vec<Node>, side: bool) -> Option<Node> {
     }
     let n = nodes.len();
     let first = nodes.remove(0);
-    Some(Node::Split { side, ratio: 1.0 / n as f32, a: Box::new(first), b: Box::new(chain(nodes, side)?) })
+    Some(Node::Split {
+        side,
+        ratio: 1.0 / n as f32,
+        a: Box::new(first),
+        b: Box::new(chain(nodes, side)?),
+    })
 }
 
 /// Build preset layout `kind` (an index into [`LAYOUTS`]) for these panes;
@@ -187,13 +244,21 @@ pub fn preset(kind: usize, ids: &[usize]) -> Option<Node> {
     }
     match kind % LAYOUTS.len() {
         0 | 1 => {
-            let side = kind % LAYOUTS.len() == 0;
+            let side = kind.is_multiple_of(LAYOUTS.len());
             let stack = chain(leaves(rest), !side)?;
-            Some(Node::Split { side, ratio: 0.6, a: Box::new(Node::Leaf(main)), b: Box::new(stack) })
+            Some(Node::Split {
+                side,
+                ratio: 0.6,
+                a: Box::new(Node::Leaf(main)),
+                b: Box::new(stack),
+            })
         }
         2 => {
             let cols = (ids.len() as f32).sqrt().ceil() as usize;
-            let rows = ids.chunks(cols).filter_map(|row| chain(leaves(row), true)).collect();
+            let rows = ids
+                .chunks(cols)
+                .filter_map(|row| chain(leaves(row), true))
+                .collect();
             chain(rows, false)
         }
         3 => chain(leaves(ids), true),
@@ -217,10 +282,26 @@ pub fn neighbour(panes: &[(usize, Rect)], from: usize, dir: Dir) -> Option<usize
         .filter(|(id, _)| *id != from)
         .filter_map(|&(id, o)| {
             let (gap, shared, horizontal) = match dir {
-                Dir::Left => (r.x as i32 - o.right() as i32, overlap(r.y, r.bottom(), o.y, o.bottom()), true),
-                Dir::Right => (o.x as i32 - r.right() as i32, overlap(r.y, r.bottom(), o.y, o.bottom()), true),
-                Dir::Up => (r.y as i32 - o.bottom() as i32, overlap(r.x, r.right(), o.x, o.right()), false),
-                Dir::Down => (o.y as i32 - r.bottom() as i32, overlap(r.x, r.right(), o.x, o.right()), false),
+                Dir::Left => (
+                    r.x as i32 - o.right() as i32,
+                    overlap(r.y, r.bottom(), o.y, o.bottom()),
+                    true,
+                ),
+                Dir::Right => (
+                    o.x as i32 - r.right() as i32,
+                    overlap(r.y, r.bottom(), o.y, o.bottom()),
+                    true,
+                ),
+                Dir::Up => (
+                    r.y as i32 - o.bottom() as i32,
+                    overlap(r.x, r.right(), o.x, o.right()),
+                    false,
+                ),
+                Dir::Down => (
+                    o.y as i32 - r.bottom() as i32,
+                    overlap(r.x, r.right(), o.x, o.right()),
+                    false,
+                ),
             };
             (gap >= 0 && shared > 0).then_some(((gap, centre(o, horizontal)), id))
         })
@@ -239,7 +320,12 @@ pub struct Tab {
 
 impl Default for Tab {
     fn default() -> Self {
-        Tab { root: None, focus: None, zoom: false, layout: Some(crate::theme::layout()) }
+        Tab {
+            root: None,
+            focus: None,
+            zoom: false,
+            layout: Some(crate::theme::layout()),
+        }
     }
 }
 
@@ -259,7 +345,11 @@ impl Tab {
     /// one that closed.
     pub fn retain(&mut self, live: &HashSet<usize>) -> bool {
         let order = self.leaves();
-        let dead: Vec<usize> = order.iter().copied().filter(|id| !live.contains(id)).collect();
+        let dead: Vec<usize> = order
+            .iter()
+            .copied()
+            .filter(|id| !live.contains(id))
+            .collect();
         if dead.is_empty() {
             return false;
         }
@@ -269,9 +359,17 @@ impl Tab {
             }
         }
         if self.focus.is_some_and(|f| !live.contains(&f)) {
-            let at = order.iter().position(|&id| Some(id) == self.focus).unwrap_or(0);
+            let at = order
+                .iter()
+                .position(|&id| Some(id) == self.focus)
+                .unwrap_or(0);
             let alive = |id: &&usize| live.contains(id);
-            self.focus = order[..at].iter().rev().find(alive).or_else(|| order[at..].iter().find(alive)).copied();
+            self.focus = order[..at]
+                .iter()
+                .rev()
+                .find(alive)
+                .or_else(|| order[at..].iter().find(alive))
+                .copied();
             self.zoom = false;
         }
         self.reshape();
@@ -300,20 +398,23 @@ mod tests {
         assert_eq!(p[1].1, Rect::new(50, 0, 50, 20));
         assert_eq!(p[2].1, Rect::new(50, 20, 50, 20));
         let n = remove(n, 2).unwrap();
-        assert_eq!(rects(&n, Rect::new(0, 0, 100, 40))[1].1, Rect::new(50, 0, 50, 40));
+        assert_eq!(
+            rects(&n, Rect::new(0, 0, 100, 40))[1].1,
+            Rect::new(50, 0, 50, 40)
+        );
         assert!(remove(Node::Leaf(1), 1).is_none());
     }
 
     #[test]
     fn presets_cover_the_area() {
         let area = Rect::new(0, 1, 120, 39);
-        for kind in 0..LAYOUTS.len() {
+        for (kind, name) in LAYOUTS.iter().enumerate() {
             for n in 1..8 {
                 let ids: Vec<usize> = (0..n).collect();
                 let tree = preset(kind, &ids).unwrap();
-                assert_eq!(tree.leaves(), ids, "{}", LAYOUTS[kind]);
+                assert_eq!(tree.leaves(), ids, "{name}");
                 let cells: u32 = rects(&tree, area).iter().map(|(_, r)| r.area()).sum();
-                assert_eq!(cells, area.area(), "{} with {n}", LAYOUTS[kind]);
+                assert_eq!(cells, area.area(), "{name} with {n}");
             }
         }
         // tall: the main pane on the left at 60%
@@ -339,7 +440,11 @@ mod tests {
 
     #[test]
     fn closing_moves_focus_to_a_neighbour() {
-        let mut tab = Tab { root: preset(3, &[1, 2, 3]), focus: Some(2), ..Tab::default() };
+        let mut tab = Tab {
+            root: preset(3, &[1, 2, 3]),
+            focus: Some(2),
+            ..Tab::default()
+        };
         tab.layout = Some(3);
         assert!(tab.retain(&HashSet::from([1, 3])));
         assert_eq!(tab.focus, Some(1));

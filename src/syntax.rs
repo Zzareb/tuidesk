@@ -11,7 +11,7 @@ use syntect::{
     parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet},
 };
 
-use crate::theme::{th, Rgb};
+use crate::theme::{Rgb, th};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cat {
@@ -49,7 +49,9 @@ impl Cat {
     /// Colour, bold, italic.
     pub fn style(self) -> (Rgb, bool, bool) {
         let t = th();
-        let columns = [t.blue, t.green, t.peach, t.mauve, t.teal, t.yellow, t.pink, t.sky];
+        let columns = [
+            t.blue, t.green, t.peach, t.mauve, t.teal, t.yellow, t.pink, t.sky,
+        ];
         match self {
             Cat::Plain => (t.text, false, false),
             Cat::Comment => (t.overlay2, false, true),
@@ -140,28 +142,41 @@ fn rules() -> &'static [(Scope, Cat)] {
 fn key_scopes() -> &'static [Scope] {
     static KEYS: OnceLock<Vec<Scope>> = OnceLock::new();
     KEYS.get_or_init(|| {
-        ["meta.mapping.key", "meta.structure.dictionary.key", "entity.name.tag.yaml", "support.type.property-name", "meta.object-literal.key"]
-            .iter()
-            .filter_map(|s| Scope::new(s).ok())
-            .collect()
+        [
+            "meta.mapping.key",
+            "meta.structure.dictionary.key",
+            "entity.name.tag.yaml",
+            "support.type.property-name",
+            "meta.object-literal.key",
+        ]
+        .iter()
+        .filter_map(|s| Scope::new(s).ok())
+        .collect()
     })
 }
 
 fn classify(stack: &ScopeStack) -> Cat {
     let scopes = &stack.scopes;
-    if scopes.iter().any(|s| key_scopes().iter().any(|k| k.is_prefix_of(*s))) {
+    if scopes
+        .iter()
+        .any(|s| key_scopes().iter().any(|k| k.is_prefix_of(*s)))
+    {
         // the quotes and colons around a key stay quiet
         let inner = scopes.last().copied();
         let punct = Scope::new("punctuation").ok();
-        if let (Some(inner), Some(p)) = (inner, punct) {
-            if p.is_prefix_of(inner) && !Scope::new("punctuation.definition.string").is_ok_and(|q| q.is_prefix_of(inner)) {
-                return Cat::Punctuation;
-            }
+        if let (Some(inner), Some(p)) = (inner, punct)
+            && p.is_prefix_of(inner)
+            && !Scope::new("punctuation.definition.string").is_ok_and(|q| q.is_prefix_of(inner))
+        {
+            return Cat::Punctuation;
         }
         return Cat::Key;
     }
     for scope in scopes.iter().rev() {
-        if let Some((_, cat)) = rules().iter().find(|(prefix, _)| prefix.is_prefix_of(*scope)) {
+        if let Some((_, cat)) = rules()
+            .iter()
+            .find(|(prefix, _)| prefix.is_prefix_of(*scope))
+        {
             return *cat;
         }
     }
@@ -200,7 +215,10 @@ fn find_syntax<'a>(name: &str, text: &str) -> Option<&'a SyntaxReference> {
         set.find_syntax_by_extension(e)
     });
     let first = text.lines().next().unwrap_or("");
-    by_name.or(by_ext).or_else(|| set.find_syntax_by_first_line(first)).filter(|s| s.name != "Plain Text")
+    by_name
+        .or(by_ext)
+        .or_else(|| set.find_syntax_by_first_line(first))
+        .filter(|s| s.name != "Plain Text")
 }
 
 fn delimiter(name: &str) -> Option<u8> {
@@ -234,7 +252,11 @@ fn fields(line: &str, delim: u8) -> Vec<String> {
 }
 
 fn table(text: &str, delim: u8, max_lines: usize) -> Vec<Line> {
-    let rows: Vec<Vec<String>> = text.lines().take(max_lines).map(|l| fields(l, delim)).collect();
+    let rows: Vec<Vec<String>> = text
+        .lines()
+        .take(max_lines)
+        .map(|l| fields(l, delim))
+        .collect();
     let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut widths = vec![0usize; cols];
     for row in rows.iter().take(2000) {
@@ -248,7 +270,11 @@ fn table(text: &str, delim: u8, max_lines: usize) -> Vec<Line> {
             let mut line = Line::new();
             let n = row.len();
             for (i, f) in row.into_iter().enumerate() {
-                let cat = if r == 0 { Cat::Header(i as u8) } else { Cat::Column(i as u8) };
+                let cat = if r == 0 {
+                    Cat::Header(i as u8)
+                } else {
+                    Cat::Column(i as u8)
+                };
                 let pad = widths[i].saturating_sub(f.chars().count());
                 line.push((cat, f));
                 if i + 1 < n {
@@ -266,8 +292,15 @@ pub fn highlight(name: &str, text: &str, max_lines: usize) -> Vec<Line> {
     if let Some(d) = delimiter(name) {
         return table(text, d, max_lines);
     }
-    let plain = || text.lines().take(max_lines).map(|l| vec![(Cat::Plain, l.to_string())]).collect();
-    let Some(syntax) = find_syntax(name, text) else { return plain() };
+    let plain = || {
+        text.lines()
+            .take(max_lines)
+            .map(|l| vec![(Cat::Plain, l.to_string())])
+            .collect()
+    };
+    let Some(syntax) = find_syntax(name, text) else {
+        return plain();
+    };
     let set = syntaxes();
     let mut state = ParseState::new(syntax);
     let mut stack = ScopeStack::new();
@@ -275,11 +308,20 @@ pub fn highlight(name: &str, text: &str, max_lines: usize) -> Vec<Line> {
     for raw in text.split_inclusive('\n').take(max_lines) {
         // very long lines (minified files) are shown as they are
         if raw.len() > 4000 {
-            out.push(vec![(Cat::Plain, raw.trim_end_matches(['\n', '\r']).to_string())]);
+            out.push(vec![(
+                Cat::Plain,
+                raw.trim_end_matches(['\n', '\r']).to_string(),
+            )]);
             continue;
         }
-        let line_nl = if raw.ends_with('\n') { raw.to_string() } else { format!("{raw}\n") };
-        let Ok(ops) = state.parse_line(&line_nl, set) else { return plain() };
+        let line_nl = if raw.ends_with('\n') {
+            raw.to_string()
+        } else {
+            format!("{raw}\n")
+        };
+        let Ok(ops) = state.parse_line(&line_nl, set) else {
+            return plain();
+        };
         let mut line = Line::new();
         for (range, op) in ScopeRangeIterator::new(&ops, &line_nl) {
             let _ = stack.apply(op);
@@ -302,7 +344,9 @@ pub fn highlight(name: &str, text: &str, max_lines: usize) -> Vec<Line> {
 pub fn read_text(path: &std::path::Path, limit: usize) -> std::io::Result<Option<String>> {
     use std::io::Read;
     let mut buf = Vec::new();
-    std::fs::File::open(path)?.take(limit as u64).read_to_end(&mut buf)?;
+    std::fs::File::open(path)?
+        .take(limit as u64)
+        .read_to_end(&mut buf)?;
     if buf.iter().take(8192).any(|&b| b == 0) {
         return Ok(None);
     }
@@ -335,16 +379,26 @@ mod tests {
     use super::*;
 
     fn cats(name: &str, src: &str) -> Vec<(Cat, String)> {
-        highlight(name, src, 100).into_iter().flatten().filter(|(_, s)| !s.trim().is_empty()).collect()
+        highlight(name, src, 100)
+            .into_iter()
+            .flatten()
+            .filter(|(_, s)| !s.trim().is_empty())
+            .collect()
     }
 
     fn cat_of(tokens: &[(Cat, String)], text: &str) -> Option<Cat> {
-        tokens.iter().find(|(_, s)| s.contains(text)).map(|(c, _)| *c)
+        tokens
+            .iter()
+            .find(|(_, s)| s.contains(text))
+            .map(|(c, _)| *c)
     }
 
     #[test]
     fn python() {
-        let t = cats("a.py", "def greet(name):\n    # hi\n    return f\"hi {name}\" + 42\n");
+        let t = cats(
+            "a.py",
+            "def greet(name):\n    # hi\n    return f\"hi {name}\" + 42\n",
+        );
         assert_eq!(cat_of(&t, "def"), Some(Cat::Keyword));
         assert_eq!(cat_of(&t, "greet"), Some(Cat::Function));
         assert_eq!(cat_of(&t, "# hi"), Some(Cat::Comment));
@@ -373,7 +427,10 @@ mod tests {
     #[test]
     fn csv_columns_line_up() {
         let lines = highlight("a.csv", "name,qty\n\"Smith, J\",10\nx,2\n", 10);
-        let text: Vec<String> = lines.iter().map(|l| l.iter().map(|(_, s)| s.as_str()).collect()).collect();
+        let text: Vec<String> = lines
+            .iter()
+            .map(|l| l.iter().map(|(_, s)| s.as_str()).collect())
+            .collect();
         assert_eq!(text[0], "name       │ qty");
         assert_eq!(text[1], "\"Smith, J\" │ 10");
         assert_eq!(lines[0][0].0, Cat::Header(0));
@@ -382,4 +439,3 @@ mod tests {
         assert_eq!(language("x.py", ""), "Python");
     }
 }
-

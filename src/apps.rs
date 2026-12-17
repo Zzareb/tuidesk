@@ -5,19 +5,29 @@ use std::path::PathBuf;
 #[derive(Clone)]
 pub struct AppEntry {
     pub name: String,
-    pub glyph: String, // works in any font
-    pub nerd: String,  // Nerd Font icon, used in Nerd Font mode (may be empty)
+    pub glyph: String,    // works in any font
+    pub nerd: String,     // Nerd Font icon, used in Nerd Font mode (may be empty)
     pub cmd: Vec<String>, // empty = user's shell
 }
 
 impl AppEntry {
     pub fn terminal() -> Self {
-        AppEntry { name: "Terminal".into(), glyph: ">_".into(), nerd: "\u{f120}".into(), cmd: vec![] }
+        AppEntry {
+            name: "Terminal".into(),
+            glyph: ">_".into(),
+            nerd: "\u{f120}".into(),
+            cmd: vec![],
+        }
     }
 
     /// fzf over your files, with coloured previews; Enter edits the pick.
     pub fn find_file() -> Self {
-        AppEntry { name: "Find file".into(), glyph: "»".into(), nerd: "\u{f002}".into(), cmd: crate::tools::find_file_command() }
+        AppEntry {
+            name: "Find file".into(),
+            glyph: "»".into(),
+            nerd: "\u{f002}".into(),
+            cmd: crate::tools::find_file_command(),
+        }
     }
 
     pub fn icon(&self) -> &str {
@@ -40,7 +50,8 @@ pub fn config_dir() -> Option<PathBuf> {
 
 /// `Name | glyph | command args`, one per line, `#` for comments.
 pub fn load_apps() -> Vec<AppEntry> {
-    if let Some(text) = config_dir().and_then(|p| std::fs::read_to_string(p.join("apps.conf")).ok()) {
+    if let Some(text) = config_dir().and_then(|p| std::fs::read_to_string(p.join("apps.conf")).ok())
+    {
         let apps: Vec<AppEntry> = text
             .lines()
             .map(str::trim)
@@ -49,8 +60,18 @@ pub fn load_apps() -> Vec<AppEntry> {
                 let mut parts = l.splitn(3, '|').map(str::trim);
                 let name = parts.next()?.to_string();
                 let glyph = parts.next().unwrap_or("▣").to_string();
-                let cmd = parts.next().unwrap_or("").split_whitespace().map(String::from).collect();
-                Some(AppEntry { name, nerd: glyph.clone(), glyph, cmd })
+                let cmd = parts
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .map(String::from)
+                    .collect();
+                Some(AppEntry {
+                    name,
+                    nerd: glyph.clone(),
+                    glyph,
+                    cmd,
+                })
             })
             .collect();
         if !apps.is_empty() {
@@ -94,7 +115,10 @@ pub fn load_apps() -> Vec<AppEntry> {
         });
     }
     if crate::tools::find("fzf").is_some() {
-        let at = apps.iter().position(|a| a.name == "Editor").map_or(apps.len(), |i| i + 1);
+        let at = apps
+            .iter()
+            .position(|a| a.name == "Editor")
+            .map_or(apps.len(), |i| i + 1);
         apps.insert(at, AppEntry::find_file());
     }
     apps

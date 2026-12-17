@@ -4,12 +4,12 @@
 use std::{
     io::{Read, Write},
     num::NonZeroU16,
-    sync::{mpsc, Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::Instant,
 };
 
-use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use ratatui::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     layout::{Position, Rect},
@@ -43,8 +43,8 @@ enum DecState {
 }
 
 const DEC_GLYPHS: [char; 32] = [
-    ' ', '◆', '▒', '␉', '␌', '␍', '␊', '°', '±', '␤', '␋', '┘', '┐', '┌', '└', '┼',
-    '⎺', '⎻', '─', '⎼', '⎽', '├', '┤', '┴', '┬', '│', '≤', '≥', 'π', '≠', '£', '·',
+    ' ', '◆', '▒', '␉', '␌', '␍', '␊', '°', '±', '␤', '␋', '┘', '┐', '┌', '└', '┼', '⎺', '⎻', '─',
+    '⎼', '⎽', '├', '┤', '┴', '┬', '│', '≤', '≥', 'π', '≠', '£', '·',
 ];
 
 impl DecGraphics {
@@ -54,29 +54,59 @@ impl DecGraphics {
             self.state = match self.state {
                 DecState::Ground => match b {
                     0x1b => DecState::Esc,
-                    0x0e => { self.shifted = true; DecState::Ground }
-                    0x0f => { self.shifted = false; DecState::Ground }
-                    0x5f..=0x7e if (if self.shifted { self.g1 } else { self.g0 }) => {
-                        let mut tmp = [0u8; 4];
-                        out.extend_from_slice(DEC_GLYPHS[(b - 0x5f) as usize].encode_utf8(&mut tmp).as_bytes());
+                    0x0e => {
+                        self.shifted = true;
                         DecState::Ground
                     }
-                    _ => { out.push(b); DecState::Ground }
+                    0x0f => {
+                        self.shifted = false;
+                        DecState::Ground
+                    }
+                    0x5f..=0x7e if (if self.shifted { self.g1 } else { self.g0 }) => {
+                        let mut tmp = [0u8; 4];
+                        out.extend_from_slice(
+                            DEC_GLYPHS[(b - 0x5f) as usize]
+                                .encode_utf8(&mut tmp)
+                                .as_bytes(),
+                        );
+                        DecState::Ground
+                    }
+                    _ => {
+                        out.push(b);
+                        DecState::Ground
+                    }
                 },
                 DecState::Esc => match b {
                     b'(' => DecState::Designate(false),
                     b')' => DecState::Designate(true),
-                    b'[' => { out.extend_from_slice(b"\x1b["); DecState::Csi }
-                    b']' | b'P' | b'_' => { out.extend_from_slice(&[0x1b, b]); DecState::Osc }
-                    _ => { out.extend_from_slice(&[0x1b, b]); DecState::Ground }
+                    b'[' => {
+                        out.extend_from_slice(b"\x1b[");
+                        DecState::Csi
+                    }
+                    b']' | b'P' | b'_' => {
+                        out.extend_from_slice(&[0x1b, b]);
+                        DecState::Osc
+                    }
+                    _ => {
+                        out.extend_from_slice(&[0x1b, b]);
+                        DecState::Ground
+                    }
                 },
                 DecState::Designate(g1) => {
-                    if g1 { self.g1 = b == b'0' } else { self.g0 = b == b'0' }
+                    if g1 {
+                        self.g1 = b == b'0'
+                    } else {
+                        self.g0 = b == b'0'
+                    }
                     DecState::Ground
                 }
                 DecState::Csi => {
                     out.push(b);
-                    if (0x40..=0x7e).contains(&b) { DecState::Ground } else { DecState::Csi }
+                    if (0x40..=0x7e).contains(&b) {
+                        DecState::Ground
+                    } else {
+                        DecState::Csi
+                    }
                 }
                 DecState::Osc => {
                     out.push(b);
@@ -86,7 +116,10 @@ impl DecGraphics {
                         _ => DecState::Osc,
                     }
                 }
-                DecState::OscEsc => { out.push(b); DecState::Ground }
+                DecState::OscEsc => {
+                    out.push(b);
+                    DecState::Ground
+                }
             };
         }
         out
@@ -135,7 +168,12 @@ pub fn nz(v: u16) -> NonZeroU16 {
 }
 
 pub fn inner_of(r: Rect) -> Rect {
-    Rect::new(r.x + 1, r.y + 1, r.width.saturating_sub(2), r.height.saturating_sub(2))
+    Rect::new(
+        r.x + 1,
+        r.y + 1,
+        r.width.saturating_sub(2),
+        r.height.saturating_sub(2),
+    )
 }
 
 impl Win {
@@ -173,7 +211,12 @@ impl Win {
         let child = pair.slave.spawn_command(cmd)?;
         drop(pair.slave);
 
-        let parser = Arc::new(Mutex::new(vt100::Parser::new_with_callbacks(nz(inner.height), nz(inner.width), 0, Events::default())));
+        let parser = Arc::new(Mutex::new(vt100::Parser::new_with_callbacks(
+            nz(inner.height),
+            nz(inner.width),
+            0,
+            Events::default(),
+        )));
         let mut reader = pair.master.try_clone_reader()?;
         let writer = pair.master.take_writer()?;
 
@@ -221,7 +264,10 @@ impl Win {
                 pixel_width: 0,
                 pixel_height: 0,
             });
-            self.parser.lock().unwrap().set_size(nz(i.height), nz(i.width));
+            self.parser
+                .lock()
+                .unwrap()
+                .set_size(nz(i.height), nz(i.width));
         }
     }
 
@@ -238,7 +284,10 @@ impl Win {
         let row = p.y.clamp(inner.y, inner.bottom().saturating_sub(1)) - inner.y;
         let (mode, enc) = {
             let parser = self.parser.lock().unwrap();
-            (parser.screen().mouse_protocol_mode(), parser.screen().mouse_protocol_encoding())
+            (
+                parser.screen().mouse_protocol_mode(),
+                parser.screen().mouse_protocol_encoding(),
+            )
         };
         match mouse_bytes(mode, enc, m.kind, m.modifiers, col, row) {
             Some(bytes) => {
@@ -340,7 +389,13 @@ pub fn key_bytes(k: &KeyEvent, app_cursor: bool) -> Vec<u8> {
         KeyCode::F(n @ 5..=12) => tilde([15, 17, 18, 19, 20, 21, 23, 24][n as usize - 5]),
         _ => Vec::new(),
     };
-    if alt && matches!(k.code, KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Enter) && !out.is_empty() {
+    if alt
+        && matches!(
+            k.code,
+            KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Enter
+        )
+        && !out.is_empty()
+    {
         out.insert(0, 0x1b);
     }
     out
@@ -366,7 +421,9 @@ pub fn mouse_bytes(
     let (mut code, release) = match kind {
         MouseEventKind::Down(b) => (btn_code(b), false),
         MouseEventKind::Up(b) if mode != M::Press => (btn_code(b), true),
-        MouseEventKind::Drag(b) if matches!(mode, M::ButtonMotion | M::AnyMotion) => (btn_code(b) + 32, false),
+        MouseEventKind::Drag(b) if matches!(mode, M::ButtonMotion | M::AnyMotion) => {
+            (btn_code(b) + 32, false)
+        }
         MouseEventKind::Moved if mode == M::AnyMotion => (3 + 32, false),
         MouseEventKind::ScrollUp => (64, false),
         MouseEventKind::ScrollDown => (65, false),
@@ -433,7 +490,10 @@ mod tests {
     fn dec_graphics_leaves_escape_sequences_alone() {
         let mut f = DecGraphics::default();
         let out = f.filter(b"\x1b(0\x1b[1;31mq\x1b]0;title\x07q");
-        assert_eq!(String::from_utf8(out).unwrap(), "\x1b[1;31m─\x1b]0;title\x07─");
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "\x1b[1;31m─\x1b]0;title\x07─"
+        );
     }
 
     #[test]
@@ -441,10 +501,19 @@ mod tests {
         use vt100::{MouseProtocolEncoding as E, MouseProtocolMode as M};
         let down = MouseEventKind::Down(MouseButton::Left);
         let up = MouseEventKind::Up(MouseButton::Left);
-        assert_eq!(mouse_bytes(M::PressRelease, E::Sgr, down, KeyModifiers::NONE, 4, 2).unwrap(), b"\x1b[<0;5;3M");
-        assert_eq!(mouse_bytes(M::PressRelease, E::Sgr, up, KeyModifiers::NONE, 4, 2).unwrap(), b"\x1b[<0;5;3m");
+        assert_eq!(
+            mouse_bytes(M::PressRelease, E::Sgr, down, KeyModifiers::NONE, 4, 2).unwrap(),
+            b"\x1b[<0;5;3M"
+        );
+        assert_eq!(
+            mouse_bytes(M::PressRelease, E::Sgr, up, KeyModifiers::NONE, 4, 2).unwrap(),
+            b"\x1b[<0;5;3m"
+        );
         assert!(mouse_bytes(M::Press, E::Sgr, up, KeyModifiers::NONE, 4, 2).is_none());
         assert!(mouse_bytes(M::None, E::Sgr, down, KeyModifiers::NONE, 4, 2).is_none());
-        assert_eq!(mouse_bytes(M::PressRelease, E::Default, up, KeyModifiers::NONE, 0, 0).unwrap(), b"\x1b[M#!!");
+        assert_eq!(
+            mouse_bytes(M::PressRelease, E::Default, up, KeyModifiers::NONE, 0, 0).unwrap(),
+            b"\x1b[M#!!"
+        );
     }
 }

@@ -13,8 +13,8 @@ use ratatui::{
 };
 
 use crate::{
-    term::{inner_of, Win},
-    theme::{c, lerp, th, tint, wallpaper, Rgb},
+    term::{Win, inner_of},
+    theme::{Rgb, c, lerp, th, tint, wallpaper},
 };
 
 // ------------------------------------------------------------- helpers ----
@@ -45,7 +45,11 @@ pub fn ellipsize(s: &str, max: usize) -> String {
 /// A rounded "pill". Nerd Fonts give true round caps; plain fonts get half blocks.
 pub fn pill(buf: &mut Buffer, x: u16, y: u16, text: &str, fg: Rgb, bg: Rgb, bold: bool) -> Rect {
     let n = width(text);
-    let (l, r) = if crate::theme::round_caps() { ("\u{e0b6}", "\u{e0b4}") } else { ("▐", "▌") };
+    let (l, r) = if crate::theme::round_caps() {
+        ("\u{e0b6}", "\u{e0b4}")
+    } else {
+        ("▐", "▌")
+    };
     for (dx, sym) in [(0, l), (n + 1, r)] {
         if let Some(cell) = buf.cell_mut(Position::new(x + dx, y)) {
             cell.set_symbol(sym).set_fg(c(bg));
@@ -91,7 +95,11 @@ pub fn frost(buf: &Buffer, r: Rect, tint_col: Rgb, alpha: f32) -> Vec<Rgb> {
             for dy in -1i32..=1 {
                 for dx in -3i32..=3 {
                     let (sx, sy) = (x as i32 + dx, y as i32 + dy);
-                    if sx < area.left() as i32 || sy < area.top() as i32 || sx >= area.right() as i32 || sy >= area.bottom() as i32 {
+                    if sx < area.left() as i32
+                        || sy < area.top() as i32
+                        || sx >= area.right() as i32
+                        || sy >= area.bottom() as i32
+                    {
                         continue;
                     }
                     if let Some(cell) = buf.cell(Position::new(sx as u16, sy as u16)) {
@@ -136,7 +144,11 @@ pub fn card(buf: &mut Buffer, r: Rect, clip: Rect, alpha: f32, border: Rgb) -> V
 /// Soft drop shadow below and to the right of `r`.
 pub fn shadow(buf: &mut Buffer, r: Rect, clip: Rect) {
     let t = th();
-    let (col, deep, soft) = if t.light { (t.overlay1, 0.35, 0.18) } else { ((0, 0, 0), 0.45, 0.22) };
+    let (col, deep, soft) = if t.light {
+        (t.overlay1, 0.35, 0.18)
+    } else {
+        ((0, 0, 0), 0.45, 0.22)
+    };
     let s = Rect::new(r.x + 2, r.y + 1, r.width, r.height).intersection(clip);
     for y in s.top()..s.bottom() {
         for x in s.left()..s.right() {
@@ -156,15 +168,33 @@ pub fn shadow(buf: &mut Buffer, r: Rect, clip: Rect) {
 
 /// Faint coloured halo around `r`.
 pub fn glow(buf: &mut Buffer, r: Rect, clip: Rect, col: Rgb, strength: f32) {
-    let outer = Rect::new(r.x.saturating_sub(4), r.y.saturating_sub(2), r.width + 8, r.height + 4).intersection(clip);
+    let outer = Rect::new(
+        r.x.saturating_sub(4),
+        r.y.saturating_sub(2),
+        r.width + 8,
+        r.height + 4,
+    )
+    .intersection(clip);
     for y in outer.top()..outer.bottom() {
         for x in outer.left()..outer.right() {
             let p = Position::new(x, y);
             if r.contains(p) {
                 continue;
             }
-            let dx = if x < r.x { r.x - x } else if x >= r.right() { x - r.right() + 1 } else { 0 };
-            let dy = if y < r.y { r.y - y } else if y >= r.bottom() { y - r.bottom() + 1 } else { 0 };
+            let dx = if x < r.x {
+                r.x - x
+            } else if x >= r.right() {
+                x - r.right() + 1
+            } else {
+                0
+            };
+            let dy = if y < r.y {
+                r.y - y
+            } else if y >= r.bottom() {
+                y - r.bottom() + 1
+            } else {
+                0
+            };
             let dist = ((dx as f32 / 2.0).powi(2) + (dy as f32).powi(2)).sqrt();
             let k = strength * (-dist * 0.9).exp();
             if let Some(cell) = buf.cell_mut(p) {
@@ -199,14 +229,15 @@ fn stars(buf: &mut Buffer, area: Rect, until_row: u16) {
     }
     for row in 0..until_row.min(area.height) {
         for col in 0..area.width {
-            let hash = (col as u32).wrapping_mul(73_856_093) ^ (row as u32).wrapping_mul(19_349_663);
-            if hash % 89 != 0 {
+            let hash =
+                (col as u32).wrapping_mul(73_856_093) ^ (row as u32).wrapping_mul(19_349_663);
+            if !hash.is_multiple_of(89) {
                 continue;
             }
             if let Some(cell) = buf.cell_mut(Position::new(area.x + col, area.y + row)) {
                 let under = seen(cell);
-                let bright = if hash % 7 == 0 { 0.7 } else { 0.4 };
-                cell.set_symbol(if hash % 7 == 0 { "✶" } else { "·" })
+                let bright = if hash.is_multiple_of(7) { 0.7 } else { 0.4 };
+                cell.set_symbol(if hash.is_multiple_of(7) { "✶" } else { "·" })
                     .set_fg(c(lerp(under, t.text, bright)))
                     .set_bg(c(under));
             }
@@ -251,7 +282,11 @@ fn sunset(buf: &mut Buffer, d: Rect) {
                     n.rem_euclid(5) < (((k - 0.5) * 6.0) as i32).min(3)
                 };
                 if !cut {
-                    let col = if k < 0.5 { lerp(t.yellow, t.peach, k * 2.0) } else { lerp(t.peach, t.pink, (k - 0.5) * 2.0) };
+                    let col = if k < 0.5 {
+                        lerp(t.yellow, t.peach, k * 2.0)
+                    } else {
+                        lerp(t.peach, t.pink, (k - 0.5) * 2.0)
+                    };
                     return lerp(sky(py), col, 0.82);
                 }
             }
@@ -274,7 +309,12 @@ fn sunset(buf: &mut Buffer, d: Rect) {
         }
         let cell_w = w * 0.17;
         let wx = |x: f32, py: f32| (x - sx) / (((py - hp + 1.0) / gp) * cell_w);
-        let cs = [wx(x, py).floor(), wx(x + 1.0, py).floor(), wx(x, py + 1.0).floor(), wx(x + 1.0, py + 1.0).floor()];
+        let cs = [
+            wx(x, py).floor(),
+            wx(x + 1.0, py).floor(),
+            wx(x, py + 1.0).floor(),
+            wx(x + 1.0, py + 1.0).floor(),
+        ];
         if cs.iter().any(|&v| v != cs[0]) {
             let alpha = ((yrel * cell_w - 3.5) / 7.0).clamp(0.0, 1.0) * 0.6;
             return lerp(base, line, alpha);
@@ -298,7 +338,8 @@ fn aurora(buf: &mut Buffer, d: Rect) {
         let y = py / total;
         let mut col = lerp(t.crust, t.base, y.powf(0.8));
         for (band, centre, amp, freq, phase, width) in bands {
-            let mid = centre + amp * (x * freq + phase).sin() + 0.02 * (x * freq * 3.1 + phase).sin();
+            let mid =
+                centre + amp * (x * freq + phase).sin() + 0.02 * (x * freq * 3.1 + phase).sin();
             // ribbons fade out below their centre line and shimmer along x
             let d = (y - mid) / width;
             let k = (-d * d).exp() * if d > 0.0 { (-d).exp() } else { 1.0 };
@@ -343,7 +384,17 @@ const DIGITS: [[&str; 3]; 10] = [
 pub const BIG_TIME_W: u16 = 5 + 1 + 5 + 3 + 5 + 1 + 5;
 
 /// Big "HH:MM"; the colon dims on odd seconds.
-pub fn big_time(buf: &mut Buffer, x: u16, y: u16, hh: u32, mm: u32, colon_on: bool, fg: Rgb, dim: Rgb) {
+#[allow(clippy::too_many_arguments)]
+pub fn big_time(
+    buf: &mut Buffer,
+    x: u16,
+    y: u16,
+    hh: u32,
+    mm: u32,
+    colon_on: bool,
+    fg: Rgb,
+    dim: Rgb,
+) {
     let st = Style::new().fg(c(fg)).add_modifier(Modifier::BOLD);
     let digit = |buf: &mut Buffer, x: u16, d: u32| {
         for (row, line) in DIGITS[d as usize].iter().enumerate() {
@@ -352,7 +403,13 @@ pub fn big_time(buf: &mut Buffer, x: u16, y: u16, hh: u32, mm: u32, colon_on: bo
     };
     digit(buf, x, hh / 10);
     digit(buf, x + 6, hh % 10);
-    put(buf, x + 12, y + 1, "•", Style::new().fg(c(if colon_on { fg } else { dim })));
+    put(
+        buf,
+        x + 12,
+        y + 1,
+        "•",
+        Style::new().fg(c(if colon_on { fg } else { dim })),
+    );
     digit(buf, x + 14, mm / 10);
     digit(buf, x + 20, mm % 10);
 }
@@ -374,24 +431,34 @@ pub fn sysinfo() -> String {
         if s.second != now {
             s.second = now;
             let mut parts = Vec::new();
-            if let Ok(l) = std::fs::read_to_string("/proc/loadavg") {
-                if let Some(v) = l.split_whitespace().next() {
-                    parts.push(format!("load {v}"));
-                }
+            if let Ok(l) = std::fs::read_to_string("/proc/loadavg")
+                && let Some(v) = l.split_whitespace().next()
+            {
+                parts.push(format!("load {v}"));
             }
             if let Ok(m) = std::fs::read_to_string("/proc/meminfo") {
                 let get = |k: &str| {
-                    m.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<f64>().ok())
+                    m.lines()
+                        .find(|l| l.starts_with(k))
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .and_then(|v| v.parse::<f64>().ok())
                 };
                 if let (Some(total), Some(avail)) = (get("MemTotal:"), get("MemAvailable:")) {
                     parts.push(format!("mem {:.0}%", 100.0 * (1.0 - avail / total)));
                 }
             }
-            if let Ok(u) = std::fs::read_to_string("/proc/uptime") {
-                if let Some(secs) = u.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()) {
-                    let m = (secs / 60.0) as u64;
-                    parts.push(if m >= 60 { format!("up {}h {}m", m / 60, m % 60) } else { format!("up {m}m") });
-                }
+            if let Ok(u) = std::fs::read_to_string("/proc/uptime")
+                && let Some(secs) = u
+                    .split_whitespace()
+                    .next()
+                    .and_then(|v| v.parse::<f64>().ok())
+            {
+                let m = (secs / 60.0) as u64;
+                parts.push(if m >= 60 {
+                    format!("up {}h {}m", m / 60, m % 60)
+                } else {
+                    format!("up {m}m")
+                });
             }
             s.line = parts.join(" · ");
         }
@@ -407,11 +474,32 @@ pub fn clock_widget(buf: &mut Buffer, r: Rect, clip: Rect) {
     let t = th();
     card(buf, r, clip, 0.6, t.surface1);
     let now = Local::now();
-    big_time(buf, r.x + (r.width - BIG_TIME_W) / 2, r.y + 1, now.hour(), now.minute(), now.second() % 2 == 0, t.lavender, t.surface2);
+    big_time(
+        buf,
+        r.x + (r.width - BIG_TIME_W) / 2,
+        r.y + 1,
+        now.hour(),
+        now.minute(),
+        now.second().is_multiple_of(2),
+        t.lavender,
+        t.surface2,
+    );
     let date = now.format("%A, %d %B").to_string();
-    put(buf, r.x + (r.width.saturating_sub(width(&date))) / 2, r.y + 4, &date, Style::new().fg(c(t.subtext0)));
+    put(
+        buf,
+        r.x + (r.width.saturating_sub(width(&date))) / 2,
+        r.y + 4,
+        &date,
+        Style::new().fg(c(t.subtext0)),
+    );
     let info = ellipsize(&sysinfo(), r.width as usize - 4);
-    put(buf, r.x + (r.width.saturating_sub(width(&info))) / 2, r.y + 5, &info, Style::new().fg(c(t.overlay1)));
+    put(
+        buf,
+        r.x + (r.width.saturating_sub(width(&info))) / 2,
+        r.y + 5,
+        &info,
+        Style::new().fg(c(t.overlay1)),
+    );
 }
 
 // ------------------------------------------------------------- windows ----
@@ -432,22 +520,45 @@ pub fn title_button(r: Rect, p: Position) -> Option<usize> {
 
 /// Rounded border with a centred title and the three title-bar dots;
 /// `first` is the symbol the first dot shows when hovered.
-pub fn frame(buf: &mut Buffer, r: Rect, label: &str, focused: bool, hover: Option<Position>, first: &str) {
+pub fn frame(
+    buf: &mut Buffer,
+    r: Rect,
+    label: &str,
+    focused: bool,
+    hover: Option<Position>,
+    first: &str,
+) {
     let t = th();
     let hovered = hover.and_then(|p| title_button(r, p));
     let dot = |i: usize, col: Rgb, sym: &str| {
-        let col = if focused || hovered.is_some() { col } else { t.surface2 };
+        let col = if focused || hovered.is_some() {
+            col
+        } else {
+            t.surface2
+        };
         if hovered == Some(i) {
-            Span::styled(format!(" {sym} "), Style::new().fg(c(col)).add_modifier(Modifier::BOLD))
+            Span::styled(
+                format!(" {sym} "),
+                Style::new().fg(c(col)).add_modifier(Modifier::BOLD),
+            )
         } else {
             Span::styled(" ● ", Style::new().fg(c(col)))
         }
     };
-    let buttons = Line::from(vec![dot(0, t.yellow, first), dot(1, t.green, "⊕"), dot(2, t.red, "⊗")]).right_aligned();
+    let buttons = Line::from(vec![
+        dot(0, t.yellow, first),
+        dot(1, t.green, "⊕"),
+        dot(2, t.red, "⊗"),
+    ])
+    .right_aligned();
     let label = ellipsize(label, r.width.saturating_sub(16) as usize);
     let title = Line::from(Span::styled(
         format!(" {label} "),
-        if focused { Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD) } else { Style::new().fg(c(t.overlay1)) },
+        if focused {
+            Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new().fg(c(t.overlay1))
+        },
     ))
     .centered();
     Block::bordered()
@@ -460,21 +571,40 @@ pub fn frame(buf: &mut Buffer, r: Rect, label: &str, focused: bool, hover: Optio
 
 /// Draw a window: floating glass on the desktop, or a solid pane when
 /// `tiled` (focused panes on base, the rest a shade darker).
-pub fn draw_window(buf: &mut Buffer, w: &Win, focused: bool, desk: Rect, hover: Option<Position>, tiled: bool) {
+pub fn draw_window(
+    buf: &mut Buffer,
+    w: &Win,
+    focused: bool,
+    desk: Rect,
+    hover: Option<Position>,
+    tiled: bool,
+) {
     let t = th();
     // opening animation: grow from 90% and fade in (tiled panes only fade)
     let k = ease_out(w.born.elapsed().as_secs_f32() * 1000.0 / OPEN_MS);
     let full = w.rect;
     let r = if k < 1.0 && !tiled {
         let s = 0.9 + 0.1 * k;
-        let (nw, nh) = (((full.width as f32) * s) as u16, ((full.height as f32) * s) as u16);
-        Rect::new(full.x + (full.width - nw) / 2, full.y + (full.height - nh) / 2, nw.max(4), nh.max(3))
+        let (nw, nh) = (
+            ((full.width as f32) * s) as u16,
+            ((full.height as f32) * s) as u16,
+        );
+        Rect::new(
+            full.x + (full.width - nw) / 2,
+            full.y + (full.height - nh) / 2,
+            nw.max(4),
+            nh.max(3),
+        )
     } else {
         full
     };
 
     let glass = if tiled {
-        let bg = if focused { t.base } else { lerp(t.base, t.mantle, 0.7) };
+        let bg = if focused {
+            t.base
+        } else {
+            lerp(t.base, t.mantle, 0.7)
+        };
         vec![bg; r.area() as usize]
     } else {
         shadow(buf, r, desk);
@@ -488,14 +618,23 @@ pub fn draw_window(buf: &mut Buffer, w: &Win, focused: bool, desk: Rect, hover: 
 
     // floating: minimise, maximise, close; tiled: split, zoom, close
     let label = format!("{}  {}", w.icon(), w.title());
-    frame(buf, r, &label, focused, hover, if tiled { "◫" } else { "⊖" });
+    frame(
+        buf,
+        r,
+        &label,
+        focused,
+        hover,
+        if tiled { "◫" } else { "⊖" },
+    );
 
     let inner = inner_of(r);
     let parser = w.parser.lock().unwrap();
     let screen = parser.screen();
     for row in 0..inner.height {
         for col in 0..inner.width {
-            let Some(cell) = screen.cell(row, col) else { continue };
+            let Some(cell) = screen.cell(row, col) else {
+                continue;
+            };
             if cell.is_wide_continuation() {
                 continue;
             }
@@ -539,7 +678,11 @@ pub fn idx_rgb(i: u8) -> Rgb {
 fn luma((r, g, b): Rgb) -> f32 {
     let lin = |v: u8| {
         let v = v as f32 / 255.0;
-        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
     };
     0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 }
@@ -556,14 +699,26 @@ fn readable(fg: Rgb, bg: Rgb, t: &crate::theme::Theme) -> Rgb {
     if contrast(fg, bg) >= 4.5 {
         return fg;
     }
-    let (dark, light) = if t.light { (t.text, t.base) } else { (t.crust, t.text) };
-    if contrast(dark, bg) >= contrast(light, bg) { dark } else { light }
+    let (dark, light) = if t.light {
+        (t.text, t.base)
+    } else {
+        (t.crust, t.text)
+    };
+    if contrast(dark, bg) >= contrast(light, bg) {
+        dark
+    } else {
+        light
+    }
 }
 
 /// An app background over the glass. On dark flavours a very light colour is
 /// mixed in less, so highlight bars read as tinted rather than white blocks.
 fn soft(glass: Rgb, col: Rgb, k: f32, t: &crate::theme::Theme) -> Rgb {
-    let k = if !t.light && luma(col) > 0.35 { k.min(0.62) } else { k };
+    let k = if !t.light && luma(col) > 0.35 {
+        k.min(0.62)
+    } else {
+        k
+    };
     lerp(glass, col, k)
 }
 
@@ -588,7 +743,10 @@ fn cell_style(cell: &vt100::Cell, glass: Rgb, k: f32) -> Style {
     };
     // reverse video is resolved here, so it swaps the themed colours
     let (fg, bg) = if cell.inverse() {
-        (if bg == glass { t.base } else { bg }, soft(glass, fg, 0.85, t))
+        (
+            if bg == glass { t.base } else { bg },
+            soft(glass, fg, 0.85, t),
+        )
     } else {
         (fg, bg)
     };
@@ -625,4 +783,3 @@ mod contrast_tests {
         assert_eq!(readable(t.text, t.base, t), t.text);
     }
 }
-

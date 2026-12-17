@@ -11,9 +11,9 @@ use ratatui::{
 };
 
 use crate::{
-    draw::{big_time, ellipsize, frame, put, sysinfo, width, BIG_TIME_W},
+    draw::{BIG_TIME_W, big_time, ellipsize, frame, put, sysinfo, width},
     term::inner_of,
-    theme::{c, icon, lerp, th, Rgb},
+    theme::{Rgb, c, icon, lerp, th},
 };
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -69,7 +69,10 @@ thread_local! {
 fn read_cpu() -> Option<(u64, u64)> {
     let text = std::fs::read_to_string("/proc/stat").ok()?;
     let line = text.lines().next()?.strip_prefix("cpu ")?;
-    let v: Vec<u64> = line.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+    let v: Vec<u64> = line
+        .split_whitespace()
+        .filter_map(|x| x.parse().ok())
+        .collect();
     let idle = v.get(3)? + v.get(4).unwrap_or(&0); // idle + iowait
     Some((idle, v.iter().take(8).sum()))
 }
@@ -95,7 +98,10 @@ fn with_stats<T>(f: impl FnOnce(&Stats) -> T) -> T {
             }
             if let Ok(m) = std::fs::read_to_string("/proc/meminfo") {
                 let get = |k: &str| {
-                    m.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<f64>().ok())
+                    m.lines()
+                        .find(|l| l.starts_with(k))
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .and_then(|v| v.parse::<f64>().ok())
                 };
                 if let (Some(total), Some(avail)) = (get("MemTotal:"), get("MemAvailable:")) {
                     s.mem = (total - avail, total);
@@ -107,15 +113,18 @@ fn with_stats<T>(f: impl FnOnce(&Stats) -> T) -> T {
             if let Ok(l) = std::fs::read_to_string("/proc/loadavg") {
                 s.load = l.split_whitespace().take(3).collect::<Vec<_>>().join("  ");
             }
-            if let Ok(u) = std::fs::read_to_string("/proc/uptime") {
-                if let Some(secs) = u.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()) {
-                    let m = (secs / 60.0) as u64;
-                    s.uptime = match (m / 1440, m / 60 % 24, m % 60) {
-                        (0, 0, m) => format!("{m}m"),
-                        (0, h, m) => format!("{h}h {m}m"),
-                        (d, h, _) => format!("{d}d {h}h"),
-                    };
-                }
+            if let Ok(u) = std::fs::read_to_string("/proc/uptime")
+                && let Some(secs) = u
+                    .split_whitespace()
+                    .next()
+                    .and_then(|v| v.parse::<f64>().ok())
+            {
+                let m = (secs / 60.0) as u64;
+                s.uptime = match (m / 1440, m / 60 % 24, m % 60) {
+                    (0, 0, m) => format!("{m}m"),
+                    (0, h, m) => format!("{h}h {m}m"),
+                    (d, h, _) => format!("{d}d {h}h"),
+                };
             }
             s.cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         }
@@ -125,7 +134,13 @@ fn with_stats<T>(f: impl FnOnce(&Stats) -> T) -> T {
 
 fn gib(kib: f64) -> String {
     let g = kib / 1024.0 / 1024.0;
-    if g >= 10.0 { format!("{g:.0}G") } else if g >= 1.0 { format!("{g:.1}G") } else { format!("{:.0}M", kib / 1024.0) }
+    if g >= 10.0 {
+        format!("{g:.0}G")
+    } else if g >= 1.0 {
+        format!("{g:.1}G")
+    } else {
+        format!("{:.0}M", kib / 1024.0)
+    }
 }
 
 /// Green when low, peach in the middle, red when high.
@@ -144,7 +159,13 @@ fn level(v: f32) -> Rgb {
 /// column, so they line up.
 fn meter(buf: &mut Buffer, x: u16, y: u16, w: u16, label: &str, v: f32, note: &str) {
     let t = th();
-    put(buf, x, y, label, Style::new().fg(c(t.subtext1)).add_modifier(Modifier::BOLD));
+    put(
+        buf,
+        x,
+        y,
+        label,
+        Style::new().fg(c(t.subtext1)).add_modifier(Modifier::BOLD),
+    );
     let v = v.clamp(0.0, 1.0);
     let pct = format!("{:>3.0}%", v * 100.0);
     // room for "100%" and a note like "12.3G / 15.7G" when the pane is wide
@@ -154,13 +175,29 @@ fn meter(buf: &mut Buffer, x: u16, y: u16, w: u16, label: &str, v: f32, note: &s
     let filled = (v * bar_w as f32).round() as u16;
     let col = level(v);
     for i in 0..bar_w {
-        let (sym, fg) = if i < filled { ("━", col) } else { ("─", t.surface1) };
+        let (sym, fg) = if i < filled {
+            ("━", col)
+        } else {
+            ("─", t.surface1)
+        };
         put(buf, bar_x + i, y, sym, Style::new().fg(c(fg)));
     }
-    put(buf, bar_x + bar_w + 2, y, &pct, Style::new().fg(c(col)).add_modifier(Modifier::BOLD));
+    put(
+        buf,
+        bar_x + bar_w + 2,
+        y,
+        &pct,
+        Style::new().fg(c(col)).add_modifier(Modifier::BOLD),
+    );
     if note_w > 0 {
         let note = ellipsize(note, note_w as usize - 2);
-        put(buf, x + w - width(&note), y, &note, Style::new().fg(c(t.overlay1)));
+        put(
+            buf,
+            x + w - width(&note),
+            y,
+            &note,
+            Style::new().fg(c(t.overlay1)),
+        );
     }
 }
 
@@ -172,7 +209,13 @@ fn graph(buf: &mut Buffer, r: Rect, history: &VecDeque<f32>) {
     let skip = history.len().saturating_sub(n);
     let pad = n.saturating_sub(history.len()) as u16;
     // a faint baseline where there is no history yet
-    put(buf, r.x, r.bottom() - 1, &"─".repeat(pad as usize), Style::new().fg(c(t.surface0)));
+    put(
+        buf,
+        r.x,
+        r.bottom() - 1,
+        &"─".repeat(pad as usize),
+        Style::new().fg(c(t.surface0)),
+    );
     for (i, &v) in history.iter().skip(skip).enumerate() {
         let x = r.x + pad + i as u16;
         let eighths = (v * r.height as f32 * 8.0).round() as u16;
@@ -182,7 +225,13 @@ fn graph(buf: &mut Buffer, r: Rect, history: &VecDeque<f32>) {
             // colour by the height of this row, so the graph shades upwards
             let col = level((row as f32 + 0.5) / r.height as f32);
             if e > 0 {
-                put(buf, x, y, STEPS[e], Style::new().fg(c(lerp(t.base, col, 0.85))));
+                put(
+                    buf,
+                    x,
+                    y,
+                    STEPS[e],
+                    Style::new().fg(c(lerp(t.base, col, 0.85))),
+                );
             }
         }
     }
@@ -192,7 +241,11 @@ fn graph(buf: &mut Buffer, r: Rect, history: &VecDeque<f32>) {
 
 pub fn draw(buf: &mut Buffer, w: &Widget, r: Rect, focused: bool, hover: Option<Position>) {
     let t = th();
-    let bg = if focused { t.base } else { lerp(t.base, t.mantle, 0.7) };
+    let bg = if focused {
+        t.base
+    } else {
+        lerp(t.base, t.mantle, 0.7)
+    };
     for y in r.top()..r.bottom() {
         for x in r.left()..r.right() {
             if let Some(cell) = buf.cell_mut(Position::new(x, y)) {
@@ -200,7 +253,14 @@ pub fn draw(buf: &mut Buffer, w: &Widget, r: Rect, focused: bool, hover: Option<
             }
         }
     }
-    frame(buf, r, &format!("{}  {}", w.kind.icon(), w.kind.name()), focused, hover, "◫");
+    frame(
+        buf,
+        r,
+        &format!("{}  {}", w.kind.icon(), w.kind.name()),
+        focused,
+        hover,
+        "◫",
+    );
     let inner = inner_of(r);
     if inner.width < 8 || inner.height < 1 {
         return;
@@ -223,17 +283,50 @@ fn clock(buf: &mut Buffer, r: Rect) {
         // digits (3 rows), date, and the system line when there is room
         let h = if r.height >= 5 { 5 } else { 4 };
         let top = r.y + (r.height - h) / 2;
-        big_time(buf, r.x + (r.width - BIG_TIME_W) / 2, top, now.hour(), now.minute(), now.second() % 2 == 0, t.lavender, t.surface2);
-        put(buf, centre(&date), top + 3, &date, Style::new().fg(c(t.subtext0)));
+        big_time(
+            buf,
+            r.x + (r.width - BIG_TIME_W) / 2,
+            top,
+            now.hour(),
+            now.minute(),
+            now.second().is_multiple_of(2),
+            t.lavender,
+            t.surface2,
+        );
+        put(
+            buf,
+            centre(&date),
+            top + 3,
+            &date,
+            Style::new().fg(c(t.subtext0)),
+        );
         if h == 5 {
-            put(buf, centre(&info), top + 4, &info, Style::new().fg(c(t.overlay1)));
+            put(
+                buf,
+                centre(&info),
+                top + 4,
+                &info,
+                Style::new().fg(c(t.overlay1)),
+            );
         }
     } else {
         let time = now.format("%H:%M").to_string();
         let mid = r.y + r.height.saturating_sub(1) / 2;
-        put(buf, centre(&time), mid, &time, Style::new().fg(c(t.lavender)).add_modifier(Modifier::BOLD));
+        put(
+            buf,
+            centre(&time),
+            mid,
+            &time,
+            Style::new().fg(c(t.lavender)).add_modifier(Modifier::BOLD),
+        );
         if r.height >= 3 {
-            put(buf, centre(&date), mid + 1, &date, Style::new().fg(c(t.subtext0)));
+            put(
+                buf,
+                centre(&date),
+                mid + 1,
+                &date,
+                Style::new().fg(c(t.subtext0)),
+            );
         }
     }
 }
@@ -252,14 +345,30 @@ fn system(buf: &mut Buffer, r: Rect) {
         };
         let cores = format!("{} cores", s.cores);
         line(buf, &|b, y| meter(b, x, y, w, "CPU", s.cpu, &cores));
-        let mem = if s.mem.1 > 0.0 { format!("{} / {}", gib(s.mem.0), gib(s.mem.1)) } else { String::new() };
-        line(buf, &|b, y| meter(b, x, y, w, "MEM", (s.mem.0 / s.mem.1.max(1.0)) as f32, &mem));
+        let mem = if s.mem.1 > 0.0 {
+            format!("{} / {}", gib(s.mem.0), gib(s.mem.1))
+        } else {
+            String::new()
+        };
+        line(buf, &|b, y| {
+            meter(b, x, y, w, "MEM", (s.mem.0 / s.mem.1.max(1.0)) as f32, &mem)
+        });
         if s.swap.1 > 0.0 {
             let swap = format!("{} / {}", gib(s.swap.0), gib(s.swap.1));
-            line(buf, &|b, y| meter(b, x, y, w, "SWP", (s.swap.0 / s.swap.1) as f32, &swap));
+            line(buf, &|b, y| {
+                meter(b, x, y, w, "SWP", (s.swap.0 / s.swap.1) as f32, &swap)
+            });
         }
         let info = format!("load  {}     up  {}", s.load, s.uptime);
-        line(buf, &|b, y| put(b, x, y, &ellipsize(&info, w as usize), Style::new().fg(c(t.overlay1))));
+        line(buf, &|b, y| {
+            put(
+                b,
+                x,
+                y,
+                &ellipsize(&info, w as usize),
+                Style::new().fg(c(t.overlay1)),
+            )
+        });
         // whatever height is left: the CPU graph
         if y + 2 < r.bottom() {
             let g = Rect::new(x, y + 1, w, r.bottom() - y - 1);

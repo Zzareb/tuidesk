@@ -9,7 +9,7 @@ use std::{
     sync::OnceLock,
 };
 
-use crate::theme::{lerp, th, Rgb};
+use crate::theme::{Rgb, lerp, th};
 
 #[cfg(bundled_tools)]
 const ARCHIVES: &[(&str, &[u8])] = &[
@@ -27,7 +27,9 @@ pub fn data_dir() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         return Some(home.join("Library/Application Support/tuidesk"));
     }
-    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/share"));
     Some(data.join("tuidesk"))
 }
 
@@ -39,7 +41,14 @@ fn bin_dir() -> Option<PathBuf> {
 fn unpack(dir: &Path) -> io::Result<()> {
     use std::io::Read;
     let stamp = dir.join(".bundle");
-    let want = format!("{VERSIONS} {}", ARCHIVES.iter().map(|(_, a)| a.len().to_string()).collect::<Vec<_>>().join(" "));
+    let want = format!(
+        "{VERSIONS} {}",
+        ARCHIVES
+            .iter()
+            .map(|(_, a)| a.len().to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
     let present = ARCHIVES.iter().all(|(name, _)| dir.join(name).is_file());
     if present && std::fs::read_to_string(&stamp).is_ok_and(|s| s == want) {
         return Ok(());
@@ -50,7 +59,8 @@ fn unpack(dir: &Path) -> io::Result<()> {
         for entry in tar.entries()? {
             let mut entry = entry?;
             let path = entry.path()?.into_owned();
-            if path.file_name().is_some_and(|f| f == *name) && entry.header().entry_type().is_file() {
+            if path.file_name().is_some_and(|f| f == *name) && entry.header().entry_type().is_file()
+            {
                 let mut bytes = Vec::new();
                 entry.read_to_end(&mut bytes)?;
                 // write next to it and rename, so a running copy is never half-written
@@ -71,19 +81,25 @@ fn unpack(dir: &Path) -> io::Result<()> {
 /// Unpack the tools (once per version) and write the micro colour scheme.
 /// Errors only cost the bundled tools, so they are returned, not fatal.
 pub fn setup() -> io::Result<()> {
-    if !ARCHIVES.is_empty() {
-        if let Some(dir) = bin_dir() {
-            unpack(&dir)?;
-        }
+    if !ARCHIVES.is_empty()
+        && let Some(dir) = bin_dir()
+    {
+        unpack(&dir)?;
     }
     write_micro_theme()
 }
 
 /// Where a program is: the bundled copy first, then PATH.
 pub fn find(name: &str) -> Option<PathBuf> {
-    let bundled = bin_dir().map(|d| d.join(name)).filter(|p| ARCHIVES.iter().any(|(n, _)| *n == name) && p.is_file());
+    let bundled = bin_dir()
+        .map(|d| d.join(name))
+        .filter(|p| ARCHIVES.iter().any(|(n, _)| *n == name) && p.is_file());
     bundled.or_else(|| {
-        std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|p| p.is_file()))
+        std::env::var_os("PATH").and_then(|p| {
+            std::env::split_paths(&p)
+                .map(|d| d.join(name))
+                .find(|p| p.is_file())
+        })
     })
 }
 
@@ -99,7 +115,9 @@ fn micro_config() -> Option<PathBuf> {
             return None;
         }
         let home = std::env::var_os("HOME").map(PathBuf::from)?;
-        let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
+        let xdg = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"));
         if xdg.join("micro").exists() {
             return None;
         }
@@ -111,7 +129,9 @@ fn micro_config() -> Option<PathBuf> {
 /// A micro colour scheme from the active flavour. The background is left to
 /// the terminal, so micro sits on tuidesk's glass.
 pub fn write_micro_theme() -> io::Result<()> {
-    let Some(dir) = micro_config() else { return Ok(()) };
+    let Some(dir) = micro_config() else {
+        return Ok(());
+    };
     let t = th();
     let h = hex;
     let scheme = [
@@ -140,7 +160,10 @@ pub fn write_micro_theme() -> io::Result<()> {
         ("todo", format!("bold {}", h(t.yellow))),
         ("hlsearch", format!("{},{}", h(t.base), h(t.yellow))),
         ("statusline", format!("{},{}", h(t.text), h(t.surface0))),
-        ("statusline.inactive", format!("{},{}", h(t.overlay1), h(t.mantle))),
+        (
+            "statusline.inactive",
+            format!("{},{}", h(t.overlay1), h(t.mantle)),
+        ),
         ("tabbar", format!("{},{}", h(t.subtext0), h(t.mantle))),
         ("tabbar.active", format!("{},{}", h(t.base), h(t.mauve))),
         ("indent-char", h(t.surface1)),
@@ -148,7 +171,10 @@ pub fn write_micro_theme() -> io::Result<()> {
         ("current-line-number", h(t.lavender)),
         ("cursor-line", h(lerp(t.base, t.surface0, 0.6))), // a single colour is the background here
         ("color-column", h(t.surface0)),
-        ("selection", format!("{},{}", h(t.text), h(lerp(t.surface0, t.mauve, 0.28)))),
+        (
+            "selection",
+            format!("{},{}", h(t.text), h(lerp(t.surface0, t.mauve, 0.28))),
+        ),
         ("diff-added", h(t.green)),
         ("diff-modified", h(t.yellow)),
         ("diff-deleted", h(t.red)),
@@ -162,12 +188,18 @@ pub fn write_micro_theme() -> io::Result<()> {
         ("message", h(t.text)),
         ("error-message", format!("bold {}", h(t.red))),
     ];
-    let body: String = scheme.iter().map(|(k, v)| format!("color-link {k} \"{v}\"\n")).collect();
+    let body: String = scheme
+        .iter()
+        .map(|(k, v)| format!("color-link {k} \"{v}\"\n"))
+        .collect();
     std::fs::create_dir_all(dir.join("colorschemes"))?;
     std::fs::write(dir.join("colorschemes/tuidesk.micro"), body)?;
     let settings = dir.join("settings.json");
     if !settings.exists() {
-        std::fs::write(settings, "{\n    \"colorscheme\": \"tuidesk\",\n    \"diffgutter\": true,\n    \"scrollbar\": true,\n    \"mkparents\": true\n}\n")?;
+        std::fs::write(
+            settings,
+            "{\n    \"colorscheme\": \"tuidesk\",\n    \"diffgutter\": true,\n    \"scrollbar\": true,\n    \"mkparents\": true\n}\n",
+        )?;
     }
     Ok(())
 }
