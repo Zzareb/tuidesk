@@ -1,6 +1,6 @@
 # tuidesk
 
-[![CI](https://github.com/Zzareb/tuidesk/actions/workflows/ci.yml/badge.svg)](https://github.com/Zzareb/tuidesk/actions/workflows/ci.yml)
+[![CI](https://github.com/Zzareb/tuidesk/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Zzareb/tuidesk/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Zzareb/tuidesk)](https://github.com/Zzareb/tuidesk/releases/latest)
 
 A tiling workspace inside your terminal: split panes in ready-made layouts,
