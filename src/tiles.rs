@@ -239,7 +239,7 @@ pub struct Tab {
 
 impl Default for Tab {
     fn default() -> Self {
-        Tab { root: None, focus: None, zoom: false, layout: Some(0) }
+        Tab { root: None, focus: None, zoom: false, layout: Some(crate::theme::layout()) }
     }
 }
 

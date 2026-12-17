@@ -158,6 +158,7 @@ struct Hits {
     tab_pills: Vec<(Rect, usize)>, // tab index
     new_tab: Rect,
     layout: Rect,
+    picks: Vec<(Rect, usize)>, // first-run layout choices
 }
 
 struct Desk {
@@ -165,6 +166,7 @@ struct Desk {
     wins: Vec<Win>, // z-order: last is on top
     menu: Option<Menu>,
     help: bool,
+    picker: Option<usize>, // first run: the highlighted layout choice
     drag: Option<Drag>,
     snap: Option<Rect>,
     captured: Option<usize>, // window id receiving a mouse press/drag/release
@@ -200,6 +202,7 @@ impl Desk {
             wins: Vec::new(),
             menu: None,
             help: false,
+            picker: theme::first_run().then(theme::layout),
             drag: None,
             snap: None,
             captured: None,
@@ -501,12 +504,31 @@ impl Desk {
         tab.layout = Some(kind % LAYOUTS.len());
         tab.zoom = false;
         tab.root = tiles::preset(kind, &ids);
+        theme::set_layout(kind, true);
         self.relayout();
         self.toast(format!("{}  {} layout", icon("◫", "\u{f009}"), LAYOUTS[kind % LAYOUTS.len()]));
     }
 
     fn new_tab(&mut self) {
         self.new_tab_with(AppEntry::terminal());
+    }
+
+    /// The first-run choice: one of the layouts, or the floating desktop.
+    fn pick(&mut self, i: usize) {
+        self.picker = None;
+        if i >= LAYOUTS.len() {
+            self.switch_mode(false);
+            theme::set_tiling(false, true);
+            self.toast("Desktop mode    Alt+D  tiling    Alt+Space  search");
+        } else {
+            self.switch_mode(true);
+            theme::set_tiling(true, false);
+            self.set_layout(i);
+            self.toast_for(
+                format!("{} layout    Alt+T  new pane    Alt+R  next layout    Alt+/  shortcuts", LAYOUTS[i]),
+                Duration::from_secs(6),
+            );
+        }
     }
 
     fn new_tab_with(&mut self, app: AppEntry) {
@@ -949,6 +971,19 @@ impl Desk {
         let shift = k.modifiers.contains(KeyModifiers::SHIFT);
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
 
+        if let Some(sel) = self.picker {
+            let n = LAYOUTS.len() + 1;
+            match k.code {
+                KeyCode::Left | KeyCode::Up | KeyCode::BackTab | KeyCode::Char('h') | KeyCode::Char('k') => self.picker = Some((sel + n - 1) % n),
+                KeyCode::Right | KeyCode::Down | KeyCode::Tab | KeyCode::Char('l') | KeyCode::Char('j') => self.picker = Some((sel + 1) % n),
+                KeyCode::Char(c @ '1'..='6') => self.pick(c as usize - '1' as usize),
+                KeyCode::Enter | KeyCode::Char(' ') => self.pick(sel),
+                KeyCode::Esc => self.pick(theme::layout()),
+                _ => {}
+            }
+            return;
+        }
+
         if self.help {
             self.help = false;
             return;
@@ -1111,6 +1146,17 @@ impl Desk {
     fn on_mouse(&mut self, m: MouseEvent) {
         let p = Position::new(m.column, m.row);
         self.hover = Some(p);
+
+        if self.picker.is_some() {
+            if let Some(&(_, i)) = self.hits.picks.iter().find(|(r, _)| r.contains(p)) {
+                match m.kind {
+                    MouseEventKind::Down(_) => self.pick(i),
+                    MouseEventKind::Moved => self.picker = Some(i),
+                    _ => {}
+                }
+            }
+            return;
+        }
 
         if self.help {
             if matches!(m.kind, MouseEventKind::Down(_)) {
@@ -1472,7 +1518,9 @@ impl Desk {
     fn draw_overlays(&mut self, f: &mut Frame, focus: Option<usize>) {
         let buf = f.buffer_mut();
         self.draw_toast(buf);
-        if self.menu.is_some() {
+        if self.picker.is_some() {
+            self.draw_picker(buf);
+        } else if self.menu.is_some() {
             self.draw_menu(buf);
         } else if self.help {
             self.draw_help(buf);
@@ -1879,6 +1927,62 @@ impl Desk {
         }
     }
 
+    /// First run: pick how panes are arranged, shown as small diagrams.
+    fn draw_picker(&mut self, buf: &mut Buffer) {
+        let t = th();
+        let a = self.area;
+        let sel = self.picker.unwrap_or(0);
+        let n = LAYOUTS.len() + 1;
+        let (tw, th_) = (16u16, 9u16); // one choice: 7-row diagram, gap, label
+        let per_row = if a.width >= n as u16 * (tw + 1) + 8 { n } else { 3 };
+        let rows = n.div_ceil(per_row) as u16;
+        let w = (per_row as u16 * (tw + 1) + 5).min(a.width);
+        let h = (rows * th_ + 6).min(a.height);
+        let r = Rect::new(a.x + (a.width - w) / 2, a.y + a.height.saturating_sub(h) / 2, w, h);
+        glow(buf, r, a, t.mauve, 0.08);
+        card(buf, r, a, 0.92, t.surface2);
+        put(buf, r.x + 3, r.y + 1, "Welcome to tuidesk", Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD));
+        put(buf, r.x + 3, r.y + 2, "How should your terminals share the screen?", Style::new().fg(c(t.subtext0)));
+        self.hits.picks.clear();
+        for i in 0..n {
+            let (col, row) = ((i % per_row) as u16, (i / per_row) as u16);
+            let cell = Rect::new(r.x + 3 + col * (tw + 1), r.y + 4 + row * th_, tw, th_ - 1);
+            if cell.bottom() > r.bottom() {
+                continue;
+            }
+            self.hits.picks.push((cell, i));
+            let on = i == sel;
+            let edge = if on { t.mauve } else { t.surface1 };
+            let diagram = Rect::new(cell.x, cell.y, tw, 7);
+            if i < LAYOUTS.len() {
+                // three panes laid out by the real preset, the first one is main
+                let mut panes = Vec::new();
+                if let Some(node) = tiles::preset(i, &[0, 1, 2, 3][..if i == 2 { 4 } else { 3 }]) {
+                    node.layout(diagram, &mut panes, &mut Vec::new(), &mut Vec::new());
+                }
+                for (id, pr) in panes {
+                    let fill = if id == 0 && on { Some(lerp(t.base, t.mauve, 0.22)) } else { None };
+                    mini_box(buf, pr, edge, fill);
+                }
+            } else {
+                // the desktop: overlapping windows over a wallpaper
+                mini_box(buf, Rect::new(diagram.x, diagram.y + 1, 10, 4), edge, None);
+                mini_box(buf, Rect::new(diagram.x + 5, diagram.y + 3, 11, 4), edge, on.then(|| lerp(t.base, t.mauve, 0.22)));
+            }
+            let name = if i < LAYOUTS.len() { LAYOUTS[i] } else { "Desktop" };
+            let label = format!("{} {}", i + 1, name);
+            let st = if on { Style::new().fg(c(t.mauve)).add_modifier(Modifier::BOLD) } else { Style::new().fg(c(t.subtext1)) };
+            put(buf, cell.x + (tw.saturating_sub(width(&label))) / 2, cell.y + 7, &label, st);
+        }
+        put(
+            buf,
+            r.x + 3,
+            r.bottom() - 2,
+            "←→ choose   ⏎ start   1-6 quick pick   change it later with Alt+R or Alt+D",
+            Style::new().fg(c(t.overlay0)),
+        );
+    }
+
     fn draw_help(&mut self, buf: &mut Buffer) {
         let t = th();
         let a = self.area;
@@ -1945,6 +2049,34 @@ fn app_keywords(a: &AppEntry) -> String {
         return "fzf search files".into();
     }
     a.cmd.first().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).unwrap_or_else(|| "shell terminal".into())
+}
+
+/// A small rounded box for the layout diagrams, optionally filled.
+fn mini_box(buf: &mut Buffer, r: Rect, edge: Rgb, fill: Option<Rgb>) {
+    if r.width < 2 || r.height < 2 {
+        return;
+    }
+    let st = Style::new().fg(c(edge));
+    for y in r.top()..r.bottom() {
+        for x in r.left()..r.right() {
+            let (top, bottom, left, right) = (y == r.top(), y == r.bottom() - 1, x == r.left(), x == r.right() - 1);
+            let ch = match (top, bottom, left, right) {
+                (true, _, true, _) => "╭",
+                (true, _, _, true) => "╮",
+                (_, true, true, _) => "╰",
+                (_, true, _, true) => "╯",
+                (true, _, _, _) | (_, true, _, _) => "─",
+                (_, _, true, _) | (_, _, _, true) => "│",
+                _ => " ",
+            };
+            if let Some(cell) = buf.cell_mut(Position::new(x, y)) {
+                cell.set_symbol(ch).set_style(st);
+                if let Some(f) = fill.filter(|_| ch == " ") {
+                    cell.set_bg(c(f));
+                }
+            }
+        }
+    }
 }
 
 /// An icon for a file, by its extension.
@@ -2071,7 +2203,7 @@ fn main() -> io::Result<()> {
         }
         Some("-h" | "--help") => {
             println!(
-                "tuidesk — a desktop in your terminal\n\n  tuidesk                 start in the mode you used last\n  tuidesk --tiles         start in tiling mode (splits, layouts, tabs)\n  tuidesk --desktop       start on the desktop\n  tuidesk --window [CMD]  open in a new terminal window with the bundled font\n                          (CMD instead of tuidesk, e.g.  ssh -t host tuidesk)\n  tuidesk view FILE       read a file with syntax colours (--print: to stdout)\n  tuidesk --install-font  install the bundled JetBrains Mono Nerd Font and a menu entry\n"
+                "tuidesk — a desktop in your terminal\n\n  tuidesk                 start in the mode you used last (tiling at first)\n  tuidesk --tiles         start in tiling mode (splits, layouts, tabs)\n  tuidesk --desktop       start on the floating desktop\n  tuidesk --window [CMD]  open in a new terminal window with the bundled font\n                          (CMD instead of tuidesk, e.g.  ssh -t host tuidesk)\n  tuidesk view FILE       read a file with syntax colours (--print: to stdout)\n  tuidesk --install-font  install the bundled JetBrains Mono Nerd Font and a menu entry\n"
             );
             return Ok(());
         }
@@ -2080,7 +2212,8 @@ fn main() -> io::Result<()> {
     theme::load();
     let tools_error = tools::setup().err();
     if let Some(on) = mode {
-        theme::set_tiling(on, false);
+        theme::skip_first_run();
+        theme::set_tiling(on, true);
     }
     let mut term = ratatui::init();
     execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;

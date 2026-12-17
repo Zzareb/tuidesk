@@ -1,20 +1,25 @@
 # tuidesk
 
-A small desktop inside your terminal: wallpapers, a dock, a launcher with fuzzy
-search, a clock widget, and real terminal apps (htop, mc, vim, bash, ...)
-running in frosted-glass windows you can drag, snap and tile with the mouse.
+A tiling workspace inside your terminal: split panes in ready-made layouts,
+tabs, clock and system widgets, a Spotlight-style find bar over your apps and
+files, and real terminal apps (htop, mc, vim, bash, ...) in every pane. There
+is a floating desktop too, with wallpapers, a dock and frosted-glass windows
+you drag and snap with the mouse.
+
+On first run tuidesk asks which layout you want (Tall, Wide, Grid, Columns,
+Rows, or the floating Desktop) and remembers it.
 
 Styled with [Catppuccin](https://catppuccin.com) and shipped with
 JetBrains Mono Nerd Font built in.
 
-![Desktop](screenshots/01-desktop.png)
+![Tiling mode](screenshots/08-tiling.png)
 
 | | |
 |---|---|
 | ![Windows](screenshots/02-windows.png) | ![Launcher](screenshots/03-launcher.png) |
 | ![Snapping](screenshots/04-snap-preview.png) | ![Snapped](screenshots/05-snapped.png) |
 | ![Latte, tiled](screenshots/06-latte-tiled.png) | ![Shortcuts](screenshots/07-shortcuts.png) |
-| ![Tiling mode with widgets](screenshots/08-tiling.png) | ![Layouts](screenshots/09-tiling-layouts.png) |
+| ![Desktop](screenshots/01-desktop.png) | ![Layouts](screenshots/09-tiling-layouts.png) |
 | ![Find bar](screenshots/10-find.png) | ![Edit and view](screenshots/11-edit-and-view.png) |
 
 ## Features
@@ -29,8 +34,8 @@ JetBrains Mono Nerd Font built in.
   file. `Enter` edits it, `Alt+Enter` opens it read-only, `Ctrl+T` opens it
   (or an app) in a new tab. "Edit settings" and "Edit apps" open the config
   files.
-- **Tiling mode** (`tuidesk --tiles`, `Alt+D` to switch). No desktop, just
-  terminals that split the screen: Tall, Wide, Grid, Columns and Rows layouts,
+- **Tiling mode**, the default (`Alt+D` switches to the desktop and back).
+  Terminals that split the screen: Tall, Wide, Grid, Columns and Rows layouts,
   manual splits, zoom and tabs. Drag a border, or press `Alt+Shift+arrows`, to
   resize; `Alt+=` evens sizes out. Your windows move across when you switch.
 - **Widget panes.** A Clock (the desktop's big clock, date and system line)
@@ -100,27 +105,6 @@ remote `settings.conf`.
 
 ## Keys
 
-### Desktop mode
-
-| Keys | Action |
-|---|---|
-| `Alt+Space` / `Alt+S` | Launcher |
-| `Alt+/` | All shortcuts |
-| `Alt+T` | New terminal |
-| `Alt+N` / `Alt+Tab` | Next window |
-| `Alt+W` | Close window |
-| `Alt+M` | Minimize |
-| `Alt+Enter` / `Alt+K` | Maximize or restore |
-| `Alt+H` / `Alt+L` | Snap to the left or right half |
-| `Alt+J` | Restore, then minimize |
-| `Alt+G` | Tile all windows |
-| `Alt+Arrows` | Move window |
-| `Alt+Shift+Arrows` | Resize window |
-| `Alt+Q` | Quit |
-
-Every other key goes to the focused app. Hold `Shift` while clicking or
-dragging to act on the desktop instead of the app.
-
 ### Tiling mode
 
 | Keys | Action |
@@ -142,6 +126,27 @@ dragging to act on the desktop instead of the app.
 
 Drag a border to resize, double-click a title to zoom, and use the title's
 buttons to split, zoom or close.
+
+### Desktop mode
+
+| Keys | Action |
+|---|---|
+| `Alt+Space` / `Alt+S` | Launcher |
+| `Alt+/` | All shortcuts |
+| `Alt+T` | New terminal |
+| `Alt+N` / `Alt+Tab` | Next window |
+| `Alt+W` | Close window |
+| `Alt+M` | Minimize |
+| `Alt+Enter` / `Alt+K` | Maximize or restore |
+| `Alt+H` / `Alt+L` | Snap to the left or right half |
+| `Alt+J` | Restore, then minimize |
+| `Alt+G` | Tile all windows |
+| `Alt+Arrows` | Move window |
+| `Alt+Shift+Arrows` | Resize window |
+| `Alt+Q` | Quit |
+
+Every other key goes to the focused app. Hold `Shift` while clicking or
+dragging to act on the desktop instead of the app.
 
 ### Find bar
 
@@ -172,7 +177,8 @@ and nvim/vim/nano, plus Python and `bc`.
 `settings.conf` is written for you when you change something in the launcher:
 
 ```
-mode = tiling          # tiling or desktop; --tiles / --desktop override it
+mode = tiling          # tiling or desktop; --tiles / --desktop switch it
+layout = tall          # tall, wide, grid, columns, rows: how new tabs start
 theme = mocha          # mocha, macchiato, frappe, latte
 wallpaper = sunset     # sunset, aurora, mist
 widget = on

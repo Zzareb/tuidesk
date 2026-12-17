@@ -133,7 +133,9 @@ static THEME: AtomicUsize = AtomicUsize::new(0);
 static WALLPAPER: AtomicUsize = AtomicUsize::new(0);
 static WIDGET: AtomicBool = AtomicBool::new(true);
 static ROUND: AtomicBool = AtomicBool::new(false);
-static TILING: AtomicBool = AtomicBool::new(false);
+static TILING: AtomicBool = AtomicBool::new(true);
+static LAYOUT: AtomicUsize = AtomicUsize::new(0);
+static FIRST_RUN: AtomicBool = AtomicBool::new(false);
 
 pub fn th() -> &'static Theme {
     &THEMES[THEME.load(Ordering::Relaxed) % THEMES.len()]
@@ -198,6 +200,29 @@ pub fn set_tiling(on: bool, save_it: bool) {
     }
 }
 
+/// The layout new tabs start with (an index into `tiles::LAYOUTS`).
+pub fn layout() -> usize {
+    LAYOUT.load(Ordering::Relaxed)
+}
+
+/// Remember the preferred layout; `save` writes it to settings.conf.
+pub fn set_layout(i: usize, save_it: bool) {
+    LAYOUT.store(i % crate::tiles::LAYOUTS.len(), Ordering::Relaxed);
+    if save_it {
+        save();
+    }
+}
+
+/// No settings.conf yet: tuidesk asks for a layout once.
+pub fn first_run() -> bool {
+    FIRST_RUN.load(Ordering::Relaxed)
+}
+
+/// A mode was given on the command line: no need to ask.
+pub fn skip_first_run() {
+    FIRST_RUN.store(false, Ordering::Relaxed);
+}
+
 /// Read `~/.config/tuidesk/settings.conf` (`key = value` lines).
 pub fn load() {
     if std::env::var("TUIDESK_NERD_FONT").is_ok_and(|v| v != "0" && !v.is_empty()) {
@@ -205,6 +230,7 @@ pub fn load() {
     }
     let Some(text) = crate::apps::config_dir().and_then(|d| std::fs::read_to_string(d.join("settings.conf")).ok())
     else {
+        FIRST_RUN.store(crate::apps::config_dir().is_some(), Ordering::Relaxed);
         return;
     };
     for line in text.lines() {
@@ -223,7 +249,12 @@ pub fn load() {
             }
             "widget" => WIDGET.store(v != "off" && v != "false", Ordering::Relaxed),
             "round_caps" => ROUND.store(v == "on" || v == "true", Ordering::Relaxed),
-            "mode" => TILING.store(v == "tiling" || v == "tiles", Ordering::Relaxed),
+            "mode" => TILING.store(v != "desktop", Ordering::Relaxed),
+            "layout" => {
+                if let Some(i) = crate::tiles::LAYOUTS.iter().position(|l| l.to_lowercase() == v) {
+                    LAYOUT.store(i, Ordering::Relaxed);
+                }
+            }
             _ => {}
         }
     }
@@ -233,8 +264,9 @@ fn save() {
     let Some(dir) = crate::apps::config_dir() else { return };
     let _ = std::fs::create_dir_all(&dir);
     let body = format!(
-        "# tuidesk settings\nmode = {}\ntheme = {}\nwallpaper = {}\nwidget = {}\nround_caps = {}\n",
+        "# tuidesk settings\nmode = {}\nlayout = {}\ntheme = {}\nwallpaper = {}\nwidget = {}\nround_caps = {}\n",
         if tiling() { "tiling" } else { "desktop" },
+        crate::tiles::LAYOUTS[layout()].to_lowercase(),
         th().name.to_lowercase().replace('é', "e"),
         WALLPAPERS[wallpaper()].to_lowercase(),
         if widget() { "on" } else { "off" },
