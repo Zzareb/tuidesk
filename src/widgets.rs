@@ -66,17 +66,6 @@ thread_local! {
     static STATS: RefCell<Stats> = RefCell::new(Stats::default());
 }
 
-fn read_cpu() -> Option<(u64, u64)> {
-    let text = std::fs::read_to_string("/proc/stat").ok()?;
-    let line = text.lines().next()?.strip_prefix("cpu ")?;
-    let v: Vec<u64> = line
-        .split_whitespace()
-        .filter_map(|x| x.parse().ok())
-        .collect();
-    let idle = v.get(3)? + v.get(4).unwrap_or(&0); // idle + iowait
-    Some((idle, v.iter().take(8).sum()))
-}
-
 /// Sample once a second, whichever widget asks first.
 fn with_stats<T>(f: impl FnOnce(&Stats) -> T) -> T {
     STATS.with(|s| {
@@ -84,7 +73,7 @@ fn with_stats<T>(f: impl FnOnce(&Stats) -> T) -> T {
         let now = Local::now().second();
         if s.second != Some(now) {
             s.second = Some(now);
-            if let Some((idle, total)) = read_cpu() {
+            if let Some((idle, total)) = crate::sys::cpu_times() {
                 if let Some((pi, pt)) = s.prev {
                     let dt = total.saturating_sub(pt).max(1) as f32;
                     s.cpu = 1.0 - idle.saturating_sub(pi) as f32 / dt;
@@ -96,35 +85,17 @@ fn with_stats<T>(f: impl FnOnce(&Stats) -> T) -> T {
                 }
                 s.prev = Some((idle, total));
             }
-            if let Ok(m) = std::fs::read_to_string("/proc/meminfo") {
-                let get = |k: &str| {
-                    m.lines()
-                        .find(|l| l.starts_with(k))
-                        .and_then(|l| l.split_whitespace().nth(1))
-                        .and_then(|v| v.parse::<f64>().ok())
-                };
-                if let (Some(total), Some(avail)) = (get("MemTotal:"), get("MemAvailable:")) {
-                    s.mem = (total - avail, total);
-                }
-                if let (Some(total), Some(free)) = (get("SwapTotal:"), get("SwapFree:")) {
-                    s.swap = (total - free, total);
-                }
+            if let Some(m) = crate::sys::memory() {
+                s.mem = m;
             }
-            if let Ok(l) = std::fs::read_to_string("/proc/loadavg") {
-                s.load = l.split_whitespace().take(3).collect::<Vec<_>>().join("  ");
+            if let Some(m) = crate::sys::swap() {
+                s.swap = m;
             }
-            if let Ok(u) = std::fs::read_to_string("/proc/uptime")
-                && let Some(secs) = u
-                    .split_whitespace()
-                    .next()
-                    .and_then(|v| v.parse::<f64>().ok())
-            {
-                let m = (secs / 60.0) as u64;
-                s.uptime = match (m / 1440, m / 60 % 24, m % 60) {
-                    (0, 0, m) => format!("{m}m"),
-                    (0, h, m) => format!("{h}h {m}m"),
-                    (d, h, _) => format!("{d}d {h}h"),
-                };
+            if let Some(l) = crate::sys::load() {
+                s.load = format!("{:.2}  {:.2}  {:.2}", l[0], l[1], l[2]);
+            }
+            if let Some(secs) = crate::sys::uptime() {
+                s.uptime = crate::sys::uptime_text(secs);
             }
             s.cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         }

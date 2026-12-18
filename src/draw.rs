@@ -431,34 +431,14 @@ pub fn sysinfo() -> String {
         if s.second != now {
             s.second = now;
             let mut parts = Vec::new();
-            if let Ok(l) = std::fs::read_to_string("/proc/loadavg")
-                && let Some(v) = l.split_whitespace().next()
-            {
-                parts.push(format!("load {v}"));
+            if let Some(l) = crate::sys::load() {
+                parts.push(format!("load {:.2}", l[0]));
             }
-            if let Ok(m) = std::fs::read_to_string("/proc/meminfo") {
-                let get = |k: &str| {
-                    m.lines()
-                        .find(|l| l.starts_with(k))
-                        .and_then(|l| l.split_whitespace().nth(1))
-                        .and_then(|v| v.parse::<f64>().ok())
-                };
-                if let (Some(total), Some(avail)) = (get("MemTotal:"), get("MemAvailable:")) {
-                    parts.push(format!("mem {:.0}%", 100.0 * (1.0 - avail / total)));
-                }
+            if let Some((used, total)) = crate::sys::memory() {
+                parts.push(format!("mem {:.0}%", 100.0 * used / total));
             }
-            if let Ok(u) = std::fs::read_to_string("/proc/uptime")
-                && let Some(secs) = u
-                    .split_whitespace()
-                    .next()
-                    .and_then(|v| v.parse::<f64>().ok())
-            {
-                let m = (secs / 60.0) as u64;
-                parts.push(if m >= 60 {
-                    format!("up {}h {}m", m / 60, m % 60)
-                } else {
-                    format!("up {m}m")
-                });
+            if let Some(secs) = crate::sys::uptime() {
+                parts.push(format!("up {}", crate::sys::uptime_text(secs)));
             }
             s.line = parts.join(" · ");
         }

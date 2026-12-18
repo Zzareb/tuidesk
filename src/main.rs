@@ -9,6 +9,7 @@ mod draw;
 mod find;
 mod fonts;
 mod syntax;
+mod sys;
 mod term;
 mod theme;
 mod tiles;
