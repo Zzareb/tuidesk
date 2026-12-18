@@ -1438,6 +1438,13 @@ impl Desk {
     /// program the shell started) the keys go to the app as usual.
     fn vim_quit(&mut self, i: usize, k: &KeyEvent) -> Option<bool> {
         let w = &mut self.wins[i];
+        // Keys typed into a program the shell started (revu, less, vim...)
+        // are not part of the next prompt's line: start over each time.
+        if !w.at_shell() {
+            w.typed.clear();
+            w.typed_plain = true;
+            return None;
+        }
         let plain = !k
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
@@ -1452,7 +1459,7 @@ impl Desk {
                     ":qa" | ":qa!" | ":qall" | ":quitall" | ":wqa" | ":xa" => true,
                     _ => return None,
                 };
-                w.at_shell().then_some(all)
+                Some(all)
             }
             KeyCode::Char(c) if plain => {
                 w.typed.push(c);
