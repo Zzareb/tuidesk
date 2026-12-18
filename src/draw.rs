@@ -651,7 +651,10 @@ pub fn draw_window(
     let back = screen.scrollback();
     if back > 0 {
         let t = th();
-        let note = format!(" ↑ {back} lines  ·  type or Shift+PgDn to return ");
+        let note = format!(
+            " ↑ {back} line{}  ·  type or Shift+PgDn to return ",
+            if back == 1 { "" } else { "s" }
+        );
         let short = format!(" ↑ {back} ");
         let note = if width(&note) + 2 <= inner.width {
             note

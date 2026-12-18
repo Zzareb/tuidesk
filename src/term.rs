@@ -164,9 +164,6 @@ pub struct Win {
     pub child: Box<dyn Child + Send + Sync>,
 }
 
-/// Lines of history each terminal keeps.
-pub const SCROLLBACK: usize = 10_000;
-
 pub fn nz(v: u16) -> NonZeroU16 {
     NonZeroU16::new(v.max(1)).unwrap()
 }
@@ -224,7 +221,7 @@ impl Win {
         let parser = Arc::new(Mutex::new(vt100::Parser::new_with_callbacks(
             nz(inner.height),
             nz(inner.width),
-            SCROLLBACK,
+            crate::theme::scrollback(),
             Events::default(),
         )));
         let mut reader = pair.master.try_clone_reader()?;

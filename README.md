@@ -43,8 +43,8 @@ JetBrains Mono Nerd Font built in.
   resize; `Alt+=` evens sizes out. Your windows move across when you switch.
   A new pane or window opens in the folder the focused one is working in
   (even when an editor is running there), else where you started tuidesk.
-- **Scrollback, select and copy.** Each terminal keeps 10,000 lines of
-  history: scroll with the wheel or `Shift+PgUp` / `Shift+PgDn`, and typing
+- **Scrollback, select and copy.** Each terminal keeps 3,000 lines of
+  history (set `scrollback` in settings.conf): scroll with the wheel or `Shift+PgUp` / `Shift+PgDn`, and typing
   jumps back to the bottom. Drag across text to copy it to your clipboard.
 - **Widget panes.** A Clock (the desktop's big clock, date and system line)
   and a System pane (CPU and memory bars, a CPU history graph, load and
@@ -277,6 +277,8 @@ theme = mocha          # mocha, macchiato, frappe, latte
 wallpaper = sunset     # sunset, aurora, mist
 widget = on
 round_caps = off       # Nerd Font mode
+scrollback = 3000      # lines of history per terminal; about 10 MB per
+                       # 100-column pane when full
 ```
 
 ### Bundled micro and fzf

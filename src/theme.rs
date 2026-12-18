@@ -305,6 +305,14 @@ pub fn set_tiling(on: bool, save_it: bool) {
     }
 }
 
+static SCROLLBACK: AtomicUsize = AtomicUsize::new(3000);
+
+/// Lines of history each terminal keeps (`scrollback` in settings.conf).
+/// Each line costs a few kilobytes at full width, per pane.
+pub fn scrollback() -> usize {
+    SCROLLBACK.load(Ordering::Relaxed)
+}
+
 /// The layout new tabs start with (an index into `tiles::LAYOUTS`).
 pub fn layout() -> usize {
     LAYOUT.load(Ordering::Relaxed)
@@ -359,6 +367,11 @@ pub fn load() {
             }
             "widget" => WIDGET.store(v != "off" && v != "false", Ordering::Relaxed),
             "round_caps" => ROUND.store(v == "on" || v == "true", Ordering::Relaxed),
+            "scrollback" => {
+                if let Ok(n) = v.parse::<usize>() {
+                    SCROLLBACK.store(n.min(100_000), Ordering::Relaxed);
+                }
+            }
             "mode" => TILING.store(v != "desktop", Ordering::Relaxed),
             "layout" => {
                 if let Some(i) = crate::tiles::LAYOUTS
@@ -379,13 +392,14 @@ fn save() {
     };
     let _ = std::fs::create_dir_all(&dir);
     let body = format!(
-        "# tuidesk settings\nmode = {}\nlayout = {}\ntheme = {}\nwallpaper = {}\nwidget = {}\nround_caps = {}\n",
+        "# tuidesk settings\nmode = {}\nlayout = {}\ntheme = {}\nwallpaper = {}\nwidget = {}\nround_caps = {}\nscrollback = {}\n",
         if tiling() { "tiling" } else { "desktop" },
         crate::tiles::LAYOUTS[layout()].to_lowercase(),
         th().name.to_lowercase().replace('é', "e"),
         WALLPAPERS[wallpaper()].to_lowercase(),
         if widget() { "on" } else { "off" },
         if round_caps() { "on" } else { "off" },
+        scrollback(),
     );
     let _ = std::fs::write(dir.join("settings.conf"), body);
 }
