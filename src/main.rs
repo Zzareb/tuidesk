@@ -179,6 +179,8 @@ struct Desk {
     wins: Vec<Win>, // z-order: last is on top
     menu: Option<Menu>,
     help: bool,
+    /// tuidesk mode (Ctrl+G): plain keys run commands until Esc.
+    mode: bool,
     /// When Ctrl+Q was pressed at a shell: a second one soon after quits.
     quit_armed: Option<Instant>,
     picker: Option<usize>, // first run: the highlighted layout choice
@@ -219,6 +221,7 @@ impl Desk {
             wins: Vec::new(),
             menu: None,
             help: false,
+            mode: false,
             quit_armed: None,
             picker: theme::first_run().then(theme::layout),
             start_dir: std::env::current_dir().ok(),
@@ -249,7 +252,7 @@ impl Desk {
             resizing: None,
         };
         d.toast_for(
-            format!("{}  shortcuts and commands    Alt+S  search", cmd_label()),
+            format!("{}  tuidesk keys    then ?  all of them", cmd_label()),
             Duration::from_secs(6),
         );
         if theme::tiling() {
@@ -600,9 +603,9 @@ impl Desk {
         self.switch_mode(on);
         theme::set_tiling(on, remember);
         self.toast(if on {
-            format!("Tiling mode    {}  shortcuts", cmd_label())
+            format!("Tiling mode    {}  keys", cmd_label())
         } else {
-            format!("Desktop mode    {}  shortcuts", cmd_label())
+            format!("Desktop mode    {}  keys", cmd_label())
         });
     }
 
@@ -612,16 +615,16 @@ impl Desk {
         if i >= LAYOUTS.len() {
             self.switch_mode(false);
             theme::set_tiling(false, true);
-            self.toast(format!("Desktop mode    {}  shortcuts", cmd_label()));
+            self.toast(format!("Desktop mode    {}  keys", cmd_label()));
         } else {
             self.switch_mode(true);
             theme::set_tiling(true, false);
             self.set_layout(i);
             self.toast_for(
                 format!(
-                    "{} layout    Alt+Enter  new pane    {}  all shortcuts",
+                    "{} layout    {cmd} ⏎  new pane    {cmd} ?  all keys",
                     LAYOUTS[i],
-                    cmd_label()
+                    cmd = cmd_label()
                 ),
                 Duration::from_secs(6),
             );
@@ -645,75 +648,103 @@ impl Desk {
         }
     }
 
-    /// Alt+key in tiling mode. Returns false for keys it leaves to the app.
-    fn tile_key(&mut self, k: &KeyEvent) -> bool {
+    /// A key in tuidesk mode, tiling. Moving around keeps the mode on.
+    fn tile_cmd(&mut self, k: &KeyEvent) -> Cmd {
         let shift = k.modifiers.contains(KeyModifiers::SHIFT);
-        let vim = |ch: char| match ch.to_ascii_lowercase() {
-            'h' => Some(Dir::Left),
-            'j' => Some(Dir::Down),
-            'k' => Some(Dir::Up),
-            'l' => Some(Dir::Right),
+        let dir = |code: KeyCode| match code {
+            KeyCode::Left | KeyCode::Char('h' | 'H') => Some(Dir::Left),
+            KeyCode::Down | KeyCode::Char('j' | 'J') => Some(Dir::Down),
+            KeyCode::Up | KeyCode::Char('k' | 'K') => Some(Dir::Up),
+            KeyCode::Right | KeyCode::Char('l' | 'L') => Some(Dir::Right),
             _ => None,
         };
         match k.code {
-            KeyCode::Char(' ') | KeyCode::Char('s') => self.open_menu(""),
-            KeyCode::Char('/') | KeyCode::Char('?') => self.help = true,
-            KeyCode::Char('q') => self.quit = true,
-            KeyCode::Char('D') => self.toggle_mode(false),
+            KeyCode::Char(' ' | 's' | 'S' | 'f' | 'F') => self.open_menu(""),
+            KeyCode::Char('?' | '/') => {
+                self.help = true;
+                self.toast = None;
+                return Cmd::Stay;
+            }
+            KeyCode::Char('q' | 'Q') => self.quit = true,
+            KeyCode::Char('d' | 'D') => self.toggle_mode(false),
             KeyCode::Enter => self.spawn(AppEntry::terminal()),
-            KeyCode::Char('\\') | KeyCode::Char('|') => self.run(Action::Split(true)),
-            KeyCode::Char('-') | KeyCode::Char('_') => self.run(Action::Split(false)),
-            KeyCode::Char('z') => {
+            KeyCode::Char('v' | 'V' | '\\' | '|') => self.run(Action::Split(true)),
+            KeyCode::Char('-' | '_') => self.run(Action::Split(false)),
+            KeyCode::Char('x' | 'X' | 'w' | 'W') => self.close_focused(),
+            KeyCode::Char('t' | 'T') => self.new_tab(),
+            KeyCode::Char('z' | 'Z') => {
                 let tab = &mut self.tabs[self.tab];
                 tab.zoom = !tab.zoom && tab.focus.is_some();
                 self.relayout();
+                return Cmd::Stay;
             }
-            KeyCode::Char('w') => self.close_focused(),
-            KeyCode::Char('n') | KeyCode::Tab => {
-                let ids = self.tabs[self.tab].leaves();
-                if let Some(pos) = self.tabs[self.tab]
-                    .focus
-                    .and_then(|f| ids.iter().position(|&id| id == f))
-                {
-                    self.focus_pane(ids[(pos + 1) % ids.len()]);
-                }
-            }
-            KeyCode::Char('g') => self.set_layout(self.tabs[self.tab].layout.map_or(0, |l| l + 1)),
-            KeyCode::Char('G') => self.set_layout(
-                self.tabs[self.tab]
-                    .layout
-                    .map_or(0, |l| l + LAYOUTS.len() - 1),
-            ),
             KeyCode::Char('=') => {
                 if let Some(root) = &mut self.tabs[self.tab].root {
                     root.even();
                 }
                 self.relayout();
+                return Cmd::Stay;
             }
-            KeyCode::Char('T') => self.new_tab(),
-            KeyCode::Char('[') => self.go_tab((self.tab + self.tabs.len() - 1) % self.tabs.len()),
-            KeyCode::Char(']') => self.go_tab((self.tab + 1) % self.tabs.len()),
-            KeyCode::Char(ch @ '1'..='9') => self.go_tab(ch as usize - '1' as usize),
-            // Alt+Shift+H J K L swap; plain Alt+letters are left to the app
-            KeyCode::Char(ch) if (shift || ch.is_ascii_uppercase()) && vim(ch).is_some() => {
-                self.swap_dir(vim(ch).unwrap());
+            KeyCode::Char('n' | 'N') | KeyCode::Tab => {
+                self.cycle_pane(1);
+                return Cmd::Stay;
             }
-            KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down => {
-                let dir = match k.code {
-                    KeyCode::Left => Dir::Left,
-                    KeyCode::Right => Dir::Right,
-                    KeyCode::Up => Dir::Up,
-                    _ => Dir::Down,
+            KeyCode::Char('p' | 'P') | KeyCode::BackTab => {
+                self.cycle_pane(-1);
+                return Cmd::Stay;
+            }
+            KeyCode::Char('g') => {
+                self.set_layout(self.tabs[self.tab].layout.map_or(0, |l| l + 1));
+                return Cmd::Stay;
+            }
+            KeyCode::Char('G') => {
+                let n = LAYOUTS.len();
+                self.set_layout(self.tabs[self.tab].layout.map_or(0, |l| l + n - 1));
+                return Cmd::Stay;
+            }
+            KeyCode::Char('[') => {
+                self.go_tab((self.tab + self.tabs.len() - 1) % self.tabs.len());
+                return Cmd::Stay;
+            }
+            KeyCode::Char(']') => {
+                self.go_tab((self.tab + 1) % self.tabs.len());
+                return Cmd::Stay;
+            }
+            KeyCode::Char(ch @ '1'..='9') => {
+                self.go_tab(ch as usize - '1' as usize);
+                return Cmd::Stay;
+            }
+            // H J K L swap with the pane that way
+            KeyCode::Char('H' | 'J' | 'K' | 'L') => {
+                self.swap_dir(dir(k.code).unwrap());
+                return Cmd::Stay;
+            }
+            // h j k l and arrows move the focus; Shift+arrows the border
+            code => {
+                let Some(d) = dir(code) else {
+                    return Cmd::Unbound;
                 };
-                if shift {
-                    self.nudge(dir);
+                if shift && !matches!(code, KeyCode::Char(_)) {
+                    self.nudge(d);
                 } else {
-                    self.focus_dir(dir);
+                    self.focus_dir(d);
                 }
+                return Cmd::Stay;
             }
-            _ => return false,
         }
-        true
+        Cmd::Done
+    }
+
+    /// Focus the next (or previous) pane of the tab.
+    fn cycle_pane(&mut self, step: isize) {
+        let ids = self.tabs[self.tab].leaves();
+        if let Some(pos) = self.tabs[self.tab]
+            .focus
+            .and_then(|f| ids.iter().position(|&id| id == f))
+        {
+            let n = ids.len() as isize;
+            self.focus_pane(ids[((pos as isize + step).rem_euclid(n)) as usize]);
+        }
     }
 
     fn close_focused(&mut self) {
@@ -890,6 +921,8 @@ impl Desk {
                 group: Group::Windows,
             });
         }
+        let cmd = cmd_label();
+        let key = |k: &str| format!("{cmd} {k}");
         let mut add = |glyph: &str,
                        label: String,
                        hint: &str,
@@ -910,7 +943,7 @@ impl Desk {
             add(
                 icon("◫", "\u{f0db}"),
                 "Split side by side".into(),
-                "Alt+\\",
+                &key("v"),
                 "pane vertical new terminal",
                 t.green,
                 Action::Split(true),
@@ -918,7 +951,7 @@ impl Desk {
             add(
                 icon("◫", "\u{f0db}"),
                 "Split stacked".into(),
-                "Alt+-",
+                &key("-"),
                 "pane horizontal new terminal",
                 t.green,
                 Action::Split(false),
@@ -926,7 +959,7 @@ impl Desk {
             add(
                 icon("+", "\u{f067}"),
                 "New tab".into(),
-                "Alt+Shift+T",
+                &key("t"),
                 "workspace",
                 t.teal,
                 Action::NewTab,
@@ -958,7 +991,7 @@ impl Desk {
             add(
                 icon("◩", "\u{f108}"),
                 "Desktop mode".into(),
-                "Alt+Shift+D",
+                &key("d"),
                 "floating windows wallpaper",
                 t.peach,
                 Action::Mode,
@@ -967,7 +1000,7 @@ impl Desk {
             add(
                 icon("⊞", "\u{f00a}"),
                 "Tile windows".into(),
-                "Alt+G",
+                &key("g"),
                 "grid arrange layout",
                 t.green,
                 Action::Tile,
@@ -975,7 +1008,7 @@ impl Desk {
             add(
                 icon("◫", "\u{f0db}"),
                 "Tiling mode".into(),
-                "Alt+Shift+D",
+                &key("d"),
                 "terminal split panes tabs layouts tmux",
                 t.peach,
                 Action::Mode,
@@ -1052,7 +1085,7 @@ impl Desk {
         add(
             icon("?", "\u{f11c}"),
             "Keyboard shortcuts".into(),
-            "Alt+/",
+            &key("?"),
             "help keys",
             t.blue,
             Action::Help,
@@ -1060,7 +1093,7 @@ impl Desk {
         add(
             icon("⏻", "\u{f011}"),
             "Quit tuidesk".into(),
-            "Alt+Q",
+            &key("q"),
             "exit",
             t.red,
             Action::Quit,
@@ -1285,19 +1318,18 @@ impl Desk {
             return;
         }
 
-        // The shortcuts panel: the next key runs as if Alt were held. The
-        // command key again sends it to the app.
-        if self.help {
+        // tuidesk mode: plain keys are commands. Moving around keeps it on;
+        // anything else runs and ends it. The command key again sends it
+        // to the app.
+        if self.mode || self.help {
             self.help = false;
             if is_command_key(&k) {
+                self.mode = false;
                 self.send_key(&k);
-            } else if k.code != KeyCode::Esc {
-                let mut k = k;
-                k.modifiers.insert(KeyModifiers::ALT);
-                if matches!(k.code, KeyCode::Char(c) if c.is_ascii_uppercase()) {
-                    k.modifiers.insert(KeyModifiers::SHIFT);
-                }
-                self.alt_key(&k);
+            } else if k.code == KeyCode::Esc {
+                self.mode = false;
+            } else {
+                self.mode = self.command(&k) == Cmd::Stay;
             }
             return;
         }
@@ -1361,7 +1393,11 @@ impl Desk {
         }
 
         if is_command_key(&k) {
-            self.help = true;
+            self.mode = true;
+            // the bar says it all; a hint toast would only sit under it
+            self.toast = None;
+            // F1 opens the whole map at once
+            self.help = k.code == KeyCode::F(1);
             return;
         }
 
@@ -1506,70 +1542,119 @@ impl Desk {
         w.send(&key_bytes(k, app_cursor));
     }
 
-    /// An Alt shortcut (or a key pressed in the shortcuts panel). Returns
-    /// false for keys it leaves to the app.
-    fn alt_key(&mut self, k: &KeyEvent) -> bool {
-        if self.tiling {
-            return self.tile_key(k);
-        }
-        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
-        {
-            let d = self.desktop();
-            let (left, right) = self.halves();
-            let mut handled = true;
-            match k.code {
-                KeyCode::Char(' ') | KeyCode::Char('s') => self.open_menu(""),
-                KeyCode::Char('/') | KeyCode::Char('?') => self.help = true,
-                KeyCode::Char('n') | KeyCode::Tab => self.cycle(),
-                KeyCode::Char('w') => self.close_focused(),
-                KeyCode::Char('m') => {
-                    if let Some(i) = self.focused() {
-                        self.wins[i].minimized = true;
-                    }
-                }
-                KeyCode::Char('k') => self.toggle_max(),
-                KeyCode::Char('H') => self.place_focused(left),
-                KeyCode::Char('L') => self.place_focused(right),
-                KeyCode::Char('j') => {
-                    if !self.unplace_focused()
-                        && let Some(i) = self.focused()
-                    {
-                        self.wins[i].minimized = true;
-                    }
-                }
-                KeyCode::Char('g') => self.tile(),
-                KeyCode::Char('D') => self.toggle_mode(false),
-                KeyCode::Enter => self.spawn(AppEntry::terminal()),
-                KeyCode::Char('q') => self.quit = true,
-                KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down => {
-                    if let Some(i) = self.focused() {
-                        let w = &mut self.wins[i];
-                        let mut r = w.rect;
-                        let (dx, dy): (i32, i32) = match k.code {
-                            KeyCode::Left => (-2, 0),
-                            KeyCode::Right => (2, 0),
-                            KeyCode::Up => (0, -1),
-                            _ => (0, 1),
-                        };
-                        if shift {
-                            r.width = (r.width as i32 + dx)
-                                .clamp(MIN_W as i32, (d.width - r.x) as i32)
-                                as u16;
-                            r.height = (r.height as i32 + dy)
-                                .clamp(MIN_H as i32, (d.height - r.y) as i32)
-                                as u16;
-                        } else {
-                            r.x = (r.x as i32 + dx).clamp(0, (d.width - r.width) as i32) as u16;
-                            r.y = (r.y as i32 + dy).clamp(0, (d.height - r.height) as i32) as u16;
-                        }
-                        w.restore = None;
-                        w.set_rect(r);
-                    }
-                }
-                _ => handled = false,
+    /// A key in tuidesk mode (pressed alone after Ctrl+G, or with Alt).
+    /// Ctrl is ignored, so Ctrl+G Ctrl+S works like Ctrl+G S.
+    fn command(&mut self, k: &KeyEvent) -> Cmd {
+        let mut k = *k;
+        k.modifiers
+            .remove(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if let KeyCode::Char(c) = k.code {
+            if k.modifiers.contains(KeyModifiers::SHIFT) {
+                k.code = KeyCode::Char(c.to_ascii_uppercase());
+            } else if c.is_ascii_uppercase() {
+                k.modifiers.insert(KeyModifiers::SHIFT);
             }
-            handled
         }
+        if self.tiling {
+            self.tile_cmd(&k)
+        } else {
+            self.desk_cmd(&k)
+        }
+    }
+
+    /// Alt+key: the same as in tuidesk mode, except the Alt+letters shells
+    /// use (word moves and edits), which go to the app. Returns false for
+    /// keys it leaves to the app.
+    fn alt_key(&mut self, k: &KeyEvent) -> bool {
+        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+        if let KeyCode::Char(c) = k.code
+            && !shift
+            && !c.is_ascii_uppercase()
+            && (READLINE_ALT.contains(c) || (self.tiling && "hjk".contains(c)))
+        {
+            return false;
+        }
+        self.command(k) != Cmd::Unbound
+    }
+
+    /// A key in tuidesk mode, desktop.
+    fn desk_cmd(&mut self, k: &KeyEvent) -> Cmd {
+        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+        let d = self.desktop();
+        let (left, right) = self.halves();
+        match k.code {
+            KeyCode::Char(' ' | 's' | 'S' | 'f' | 'F') => self.open_menu(""),
+            KeyCode::Char('?' | '/') => {
+                self.help = true;
+                self.toast = None;
+                return Cmd::Stay;
+            }
+            KeyCode::Char('q' | 'Q') => self.quit = true,
+            KeyCode::Char('d' | 'D') => self.toggle_mode(false),
+            KeyCode::Enter => self.spawn(AppEntry::terminal()),
+            KeyCode::Char('x' | 'X' | 'w' | 'W') => self.close_focused(),
+            KeyCode::Char('n' | 'N') | KeyCode::Tab => {
+                self.cycle();
+                return Cmd::Stay;
+            }
+            KeyCode::Char('z' | 'Z' | 'k' | 'K') => {
+                self.toggle_max();
+                return Cmd::Stay;
+            }
+            KeyCode::Char('H') => {
+                self.place_focused(left);
+                return Cmd::Stay;
+            }
+            KeyCode::Char('L') => {
+                self.place_focused(right);
+                return Cmd::Stay;
+            }
+            KeyCode::Char('g' | 'G') => {
+                self.tile();
+                return Cmd::Stay;
+            }
+            KeyCode::Char('m' | 'M') => {
+                if let Some(i) = self.focused() {
+                    self.wins[i].minimized = true;
+                }
+                return Cmd::Stay;
+            }
+            KeyCode::Char('j' | 'J') => {
+                if !self.unplace_focused()
+                    && let Some(i) = self.focused()
+                {
+                    self.wins[i].minimized = true;
+                }
+                return Cmd::Stay;
+            }
+            KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down => {
+                if let Some(i) = self.focused() {
+                    let w = &mut self.wins[i];
+                    let mut r = w.rect;
+                    let (dx, dy): (i32, i32) = match k.code {
+                        KeyCode::Left => (-2, 0),
+                        KeyCode::Right => (2, 0),
+                        KeyCode::Up => (0, -1),
+                        _ => (0, 1),
+                    };
+                    if shift {
+                        r.width = (r.width as i32 + dx).clamp(MIN_W as i32, (d.width - r.x) as i32)
+                            as u16;
+                        r.height = (r.height as i32 + dy)
+                            .clamp(MIN_H as i32, (d.height - r.y) as i32)
+                            as u16;
+                    } else {
+                        r.x = (r.x as i32 + dx).clamp(0, (d.width - r.width) as i32) as u16;
+                        r.y = (r.y as i32 + dy).clamp(0, (d.height - r.height) as i32) as u16;
+                    }
+                    w.restore = None;
+                    w.set_rect(r);
+                }
+                return Cmd::Stay;
+            }
+            _ => return Cmd::Unbound,
+        }
+        Cmd::Done
     }
 
     fn on_paste(&mut self, text: &str) {
@@ -1611,6 +1696,9 @@ impl Desk {
             return;
         }
 
+        if matches!(m.kind, MouseEventKind::Down(_)) {
+            self.mode = false;
+        }
         if self.help {
             if matches!(m.kind, MouseEventKind::Down(_)) {
                 self.help = false;
@@ -2132,6 +2220,9 @@ impl Desk {
         let buf = f.buffer_mut();
         self.draw_selection(buf);
         self.draw_toast(buf);
+        if self.mode && !self.help && self.menu.is_none() && self.picker.is_none() {
+            self.draw_mode_bar(buf);
+        }
         if self.picker.is_some() {
             self.draw_picker(buf);
         } else if self.menu.is_some() {
@@ -2179,7 +2270,7 @@ impl Desk {
             }
         }
         if self.panes.is_empty() {
-            let hint = format!("Alt+Enter  new terminal     {}  shortcuts", cmd_label());
+            let hint = format!("{0} ⏎  new terminal     {0} ?  all keys", cmd_label());
             let lines = [("No panes here", t.text), (hint.as_str(), t.overlay1)];
             for (i, (text, col)) in lines.iter().enumerate() {
                 let x = d.x + d.width.saturating_sub(width(text)) / 2;
@@ -2405,7 +2496,87 @@ impl Desk {
         } else {
             a.bottom().saturating_sub(DOCK_H + 2)
         };
+        let y = if self.mode { y.saturating_sub(2) } else { y };
         pill(buf, x, y, &text, t.text, t.surface0, false);
+    }
+
+    /// The tuidesk-mode bar: which plain keys do what, as many as fit.
+    fn draw_mode_bar(&mut self, buf: &mut Buffer) {
+        let t = th();
+        let a = self.area;
+        let keys: &[(&str, &str)] = if self.tiling {
+            &[
+                ("h j k l", "move"),
+                ("v -", "split"),
+                ("⏎", "new"),
+                ("x", "close"),
+                ("s", "find"),
+                ("q", "quit"),
+                ("H J K L", "swap"),
+                ("z", "zoom"),
+                ("⇧ arrows", "resize"),
+                ("t", "tab"),
+                ("g", "layout"),
+                ("?", "all keys"),
+                ("Esc", "done"),
+            ]
+        } else {
+            &[
+                ("⏎", "new"),
+                ("n", "next"),
+                ("x", "close"),
+                ("s", "find"),
+                ("q", "quit"),
+                ("arrows", "move"),
+                ("⇧ arrows", "size"),
+                ("z", "max"),
+                ("m", "min"),
+                ("g", "tile"),
+                ("d", "tiling"),
+                ("?", "all keys"),
+                ("Esc", "done"),
+            ]
+        };
+        let chip = format!(" {} ", cmd_label());
+        // keep "? all keys" and "Esc done" however narrow
+        let (must, rest) = keys.split_at(keys.len() - 2);
+        let item = |(k, v): &(&str, &str)| width(k) + width(v) + 4;
+        let room = a.width.saturating_sub(width(&chip) + 8);
+        let mut used: u16 = rest.iter().map(item).sum();
+        let mut shown: Vec<&(&str, &str)> = Vec::new();
+        for kv in must {
+            if used + item(kv) > room {
+                break;
+            }
+            used += item(kv);
+            shown.push(kv);
+        }
+        shown.extend(rest.iter());
+        let total = width(&chip) + 3 + used;
+        let x = a.x + a.width.saturating_sub(total) / 2;
+        let y = if self.tiling {
+            a.bottom().saturating_sub(3)
+        } else {
+            a.bottom().saturating_sub(DOCK_H + 2)
+        };
+        let r = pill(buf, x, y, &chip, t.base, t.mauve, true);
+        // the hints sit in their own pill, right against the chip
+        let fill = " ".repeat(used.saturating_sub(1) as usize);
+        let bar = pill(buf, r.right(), y, &fill, t.text, t.surface0, false);
+        let bg = Style::new().bg(c(t.surface0));
+        let mut cx = bar.x + 2;
+        for (k, v) in shown {
+            put(
+                buf,
+                cx,
+                y,
+                k,
+                bg.fg(c(t.mauve)).add_modifier(Modifier::BOLD),
+            );
+            cx += width(k) + 1;
+            put(buf, cx, y, v, bg.fg(c(t.subtext0)));
+            cx += width(v) + 3;
+        }
     }
 
     fn draw_menu(&mut self, buf: &mut Buffer) {
@@ -2863,7 +3034,10 @@ impl Desk {
             buf,
             r.x + 3,
             r.bottom() - 2,
-            "←→ choose   ⏎ start   1-6 quick pick   change it later with Alt+G or Alt+Shift+D",
+            &format!(
+                "←→ choose   ⏎ start   1-6 quick pick   change it later with {0} g or {0} d",
+                cmd_label()
+            ),
             Style::new().fg(c(t.overlay0)),
         );
     }
@@ -2872,56 +3046,48 @@ impl Desk {
         let t = th();
         let a = self.area;
         let tiling_keys: &[(&str, &str)] = &[
-            ("Alt+S · Alt+Space", "Search apps, files, layouts, settings"),
-            ("Alt+Enter", "New terminal (follows the layout)"),
-            ("Alt+\\ · Alt+-", "Split side by side / stacked"),
-            ("Alt+arrows", "Focus the pane that way"),
-            ("Alt+Shift+H J K L", "Swap with that pane"),
-            ("Alt+Shift+arrows", "Move the border"),
-            ("Alt+Z", "Zoom the pane"),
-            ("Alt+G · Alt+Shift+G", "Next / previous layout"),
-            ("Alt+=", "Even out sizes"),
-            ("Alt+N · Alt+Tab", "Next pane"),
-            ("Alt+W", "Close pane"),
-            ("Alt+Shift+T", "New tab"),
-            ("Alt+1…9 · Alt+[ ]", "Go to tab"),
-            ("Alt+Shift+D", "Desktop mode"),
-            (
-                "Ctrl+Q twice · Alt+Q",
-                "Quit tuidesk (or exit the last shell)",
-            ),
-            (":q · :qa at a prompt", "Close the pane · quit tuidesk"),
+            ("⏎", "New terminal (follows the layout)"),
+            ("v · -", "Split side by side · stacked"),
+            ("h j k l · arrows", "Focus the pane that way"),
+            ("H J K L", "Swap with that pane"),
+            ("Shift+arrows", "Move the border"),
+            ("z · =", "Zoom the pane · even out sizes"),
+            ("n · p · Tab", "Next · previous pane"),
+            ("x", "Close the pane"),
+            ("g · G", "Next · previous layout"),
+            ("t · 1…9 · [ ]", "New tab · go to a tab"),
+            ("s · Space", "Find apps, files, layouts, settings"),
+            ("d", "Desktop mode"),
+            ("q", "Quit tuidesk"),
             ("", ""),
-            ("Wheel · Shift+PgUp/PgDn", "Scroll back through output"),
-            ("Drag in a pane", "Select and copy text"),
+            (":q · :qa", "At a shell prompt: close the pane · quit"),
+            ("Wheel · Shift+PgUp", "Scroll back through output"),
+            (
+                "Drag · Shift+drag",
+                "Select and copy (Shift: in mouse apps)",
+            ),
             ("Drag a border", "Resize panes"),
-            ("Double-click title", "Zoom"),
-            ("Shift+mouse", "Select even in mouse apps"),
         ];
         let desktop_keys: &[(&str, &str)] = &[
-            ("Alt+S · Alt+Space", "Search apps, files, windows, settings"),
-            ("Alt+Enter", "New terminal"),
-            ("Alt+N · Alt+Tab", "Next window"),
-            ("Alt+W", "Close window"),
-            ("Alt+M", "Minimise"),
-            ("Alt+K", "Maximise / restore"),
-            ("Alt+Shift+H · L", "Snap left / right half"),
-            ("Alt+J", "Restore, or minimise"),
-            ("Alt+G", "Tile all windows"),
-            ("Alt+Shift+D", "Tiling mode: splits, layouts, tabs"),
-            ("Alt+Arrows", "Move window"),
-            ("Alt+Shift+Arrows", "Resize window"),
-            (
-                "Ctrl+Q twice · Alt+Q",
-                "Quit tuidesk (or exit the last shell)",
-            ),
-            (":q · :qa at a prompt", "Close the pane · quit tuidesk"),
+            ("⏎", "New terminal"),
+            ("n · Tab", "Next window"),
+            ("arrows · Shift+arrows", "Move · resize the window"),
+            ("z", "Maximise / restore"),
+            ("H · L", "Snap to the left · right half"),
+            ("m · j", "Minimise · restore"),
+            ("x", "Close the window"),
+            ("g", "Tile all windows"),
+            ("s · Space", "Find apps, files, windows, settings"),
+            ("d", "Tiling mode: splits, layouts, tabs"),
+            ("q", "Quit tuidesk"),
             ("", ""),
-            ("Wheel · Shift+PgUp/PgDn", "Scroll back through output"),
-            ("Drag in a window", "Select and copy text"),
+            (":q · :qa", "At a shell prompt: close the window · quit"),
+            ("Wheel · Shift+PgUp", "Scroll back through output"),
+            (
+                "Drag · Shift+drag",
+                "Select and copy (Shift: in mouse apps)",
+            ),
             ("Drag title to edge", "Snap (top maximises)"),
-            ("Double-click title", "Maximise / restore"),
-            ("Shift+mouse", "Select even in mouse apps"),
         ];
         let keys = if self.tiling {
             tiling_keys
@@ -2941,16 +3107,13 @@ impl Desk {
         let w = (kw + vw + 9).max(40).min(a.width.saturating_sub(2));
         let cmd = cmd_label();
         let lines = [
-            "Hold Alt with a key, or press the key alone while this is open.".to_string(),
-            if cmd == "F1" {
-                "F1 opens this; press it twice to send F1 to the app.".to_string()
-            } else {
-                format!("{cmd} or F1 opens this; press it twice to send it to the app.")
-            },
+            format!("{cmd}, then these keys. Moves keep going until Esc."),
+            "Alt+key does the same, except Alt+B C D F L R T U Y (the shell's):".to_string(),
+            "for those use Alt+S, Alt+arrows, Alt+Shift+T, Alt+Shift+D.".to_string(),
         ];
         let lw = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as u16;
         let w = w.max(lw + 6).min(a.width.saturating_sub(2));
-        let h = (keys.len() as u16 + 7).min(a.height);
+        let h = (keys.len() as u16 + 8).min(a.height);
         let r = Rect::new(
             a.x + (a.width - w) / 2,
             a.y + (a.height.saturating_sub(h)) / 2,
@@ -2963,7 +3126,7 @@ impl Desk {
             buf,
             r.x + 3,
             r.y + 1,
-            "Shortcuts",
+            "tuidesk keys",
             Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD),
         );
         put(
@@ -2983,12 +3146,25 @@ impl Desk {
             );
         }
         for (i, (k, v)) in keys.iter().enumerate() {
-            let y = r.y + 6 + i as u16;
+            let y = r.y + 7 + i as u16;
             put(buf, r.x + 3, y, k, Style::new().fg(c(t.mauve)));
             put(buf, r.x + 5 + kw, y, v, Style::new().fg(c(t.subtext1)));
         }
     }
 }
+
+/// What a key in tuidesk mode did: moves keep the mode on, other commands
+/// end it, and a key that means nothing ends it too.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Cmd {
+    Stay,
+    Done,
+    Unbound,
+}
+
+/// Alt+letters that shells use (readline and zsh: word moves, case, yank,
+/// last argument): Alt+these always go to the app.
+const READLINE_ALT: &str = "bcdflrtuy.";
 
 /// A key spec from settings.conf ("ctrl+g", "ctrl+space", "f2", "none") as
 /// the key it names and its label. Anything it cannot read means Ctrl+G.

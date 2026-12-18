@@ -51,7 +51,7 @@ k M-g; shot 06-latte-tiled 1.5
 echo "Macchiato · Mist"
 start macchiato mist
 k M-Space; k e; k d; k Enter; sleep 0.8; k M-k; sleep 0.3; k M-k
-k M-/; shot 07-shortcuts 0.8
+k C-g; k '?'; shot 07-shortcuts 0.8
 
 echo "Tiling · Mocha"
 start mocha sunset tiling
@@ -60,13 +60,13 @@ term_demo
 k M-Space; k c; k l; k o; k c; k k; k Enter; sleep 0.4
 k M-Space; k s; k y; k s; k t; k Enter; sleep 0.4
 k M-T; sleep 0.5; k M-Space; k e; k d; k Enter; sleep 0.6; k M-1; sleep 0.3; k M-Left
-shot 08-tiling 14
+sleep 13; k C-g; shot 08-tiling 0.8
 
 echo "Tiling · Frappé"
 start frappe sunset tiling
 k "clear; printf '\e]0;~/notes\a'; ls --color=always -C -w 40 /usr" Enter
-k 'M-\'; sleep 0.5; k "clear; printf '\e]0;~/build\a'; seq -f 'line %g' 6" Enter
-k M--; sleep 0.5; k "clear; printf '\e]0;~/logs\a'; date" Enter
+k C-g; k v; sleep 0.5; k "clear; printf '\e]0;~/build\a'; seq -f 'line %g' 6" Enter
+k C-g; k -; sleep 0.5; k "clear; printf '\e]0;~/logs\a'; date" Enter
 k M-Left; k M--; sleep 0.5; k "clear; printf '\e]0;~/scratch\a'" Enter
 k M-Space; k l; k a; k y; shot 09-tiling-layouts 5
 

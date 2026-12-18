@@ -31,16 +31,18 @@ JetBrains Mono Nerd Font built in.
   runs in a terminal runs here, mouse included (SGR, UTF-8 and X10 mouse
   modes). Window titles follow the app (`OSC 0/2`), and a bell in a
   background window gives it an attention marker and a toast.
-- **Find bar** (`Alt+S` or `Alt+Space`, or just start typing on the desktop). One search
+- **One key for everything.** `Ctrl+G` shows a bar of short keys (`v` split,
+  `h` `j` `k` `l` move, `q` quit…); `?` lists them all. See [Keys](#keys).
+- **Find bar** (`Ctrl+G` `s`, or just start typing on the desktop). One search
   over apps, open windows, files in your home folder (ranked by fzf) and
   settings, in sections, with a syntax-highlighted preview of the selected
   file. `Enter` edits it, `Alt+Enter` opens it read-only, `Ctrl+T` opens it
   (or an app) in a new tab. "Edit settings" and "Edit apps" open the config
   files.
-- **Tiling mode**, the default (`Alt+Shift+D` switches to the desktop and back).
+- **Tiling mode**, the default (`Ctrl+G` `d` switches to the desktop and back).
   Terminals that split the screen: Tall, Wide, Grid, Columns and Rows layouts,
-  manual splits, zoom and tabs. Drag a border, or press `Alt+Shift+arrows`, to
-  resize; `Alt+=` evens sizes out. Your windows move across when you switch.
+  manual splits, zoom and tabs. Drag a border, or press `Ctrl+G`
+  `Shift+arrows`, to resize; `Ctrl+G` `=` evens sizes out. Your windows move across when you switch.
   A new pane or window opens in the folder the focused one is working in
   (even when an editor is running there), else where you started tuidesk.
 - **Scrollback, select and copy.** Each terminal keeps 3,000 lines of
@@ -58,7 +60,7 @@ JetBrains Mono Nerd Font built in.
   first run, with a matching Catppuccin theme (see below).
 - **Window management** (desktop mode). Drag to move, drag the corner to resize, double-click
   the title to maximize. Drag to the top edge to maximize, or to a side to snap
-  to half the screen, with a preview. `Alt+G` tiles every window.
+  to half the screen, with a preview. `Ctrl+G` `g` tiles every window.
 - **Catppuccin, four flavours.** Mocha, Macchiato, Frappé and Latte, with the
   official ANSI palette, so apps match the desktop.
 - **Three wallpapers.** Sunset, Aurora and Mist, drawn with half-block pixels.
@@ -163,9 +165,9 @@ Pick with the arrows, `1`–`6` or the mouse, then press `Enter` (`Esc` keeps
 Tall). The choice is saved to `settings.conf` as `mode` and `layout`, so
 later runs go straight in. Change it any time:
 
-- `Alt+G` / `Alt+Shift+G` cycle layouts, or search "layout" in the find bar.
-  The last one you use becomes the default for new tabs.
-- `Alt+Shift+D` switches between tiling and the desktop for this session;
+- `Ctrl+G` `g` / `Ctrl+G` `G` cycle layouts, or search "layout" in the find
+  bar. The last one you use becomes the default for new tabs.
+- `Ctrl+G` `d` switches between tiling and the desktop for this session;
   the setting (or the "Desktop mode" item in the find bar) keeps it.
 - `tuidesk --tiles` or `tuidesk --desktop` start in that mode and remember it.
 - Delete `~/.config/tuidesk/settings.conf` to see the picker again.
@@ -209,87 +211,113 @@ remote `settings.conf`.
 
 ## Keys
 
-Every shortcut is Alt plus a key. **No Alt key, or Option types symbols on
-your Mac?** Press `Ctrl+G` (or `F1`): the shortcuts panel opens, and the next
-key runs as if Alt were held, so `Ctrl+G` `Q` quits, `Ctrl+G` `S` searches and
-`Ctrl+G` `Enter` opens a terminal. Press `Ctrl+G` or `F1` twice to send it to
-the app (micro and nano use `Ctrl+G` for help, htop and mc use `F1`). Another
-key can take its place: `prefix = ctrl+b` (or `ctrl+space`, `f2`, `none`) in
-settings.conf.
+One key opens everything: **`Ctrl+G`**. It puts tuidesk in command mode,
+shows a bar of the keys, and plain letters then act on tuidesk instead of the
+app:
+
+```
+Ctrl+G  v      split          Ctrl+G  s      find
+Ctrl+G  l l h  move around    Ctrl+G  q      quit
+```
+
+- Moving, resizing, zooming and switching layouts or tabs keep the mode on, so
+  you can press `l` `l` `h` in a row. Anything else (split, new, close, find)
+  runs once and hands the keys back. `Esc` leaves at any time.
+- `?` shows every key. `F1` opens the mode with that list already showing.
+- Holding Ctrl makes no difference: `Ctrl+G` `Ctrl+S` is the same as
+  `Ctrl+G` `S`.
+- `Ctrl+G` twice sends `Ctrl+G` to the app (micro and nano use it for help).
+  Pick another key with `prefix = ctrl+b` (or `ctrl+space`, `f2`, `none`) in
+  settings.conf.
+- **Alt+key** does the same as `Ctrl+G` then key, if your terminal sends Alt.
+  The Alt keys shells and editors use go to the app instead: `Alt+B` `C` `D`
+  `F` `L` `R` `T` `U` `Y` `.` (and `Alt+H` `J` `K` in tiling). For those, use
+  `Alt+S` (find), `Alt+arrows` (focus), `Alt+Shift+T` (tab) and
+  `Alt+Shift+D` (mode).
 
 ### Tiling mode
 
-| Keys | Action |
+`Ctrl+G`, then:
+
+| Key | Action |
 |---|---|
-| `Alt+S` / `Alt+Space` | Find bar |
-| `Ctrl+G`, `F1`, `Alt+/` | All shortcuts; then press one |
-| `Alt+Enter` | New terminal (follows the layout) |
-| `Alt+\` / `Alt+-` | Split side by side / stacked |
-| `Alt+arrows` | Focus the pane that way |
-| `Alt+Shift+H J K L` | Swap with that pane |
-| `Alt+Shift+arrows` | Move the border |
-| `Alt+Z` | Zoom the pane |
-| `Alt+G` / `Alt+Shift+G` | Next / previous layout |
-| `Alt+=` | Even out sizes |
-| `Alt+N` / `Alt+Tab` | Next pane |
-| `Alt+W` | Close pane |
-| `Alt+Shift+T` | New tab |
-| `Alt+1`…`9`, `Alt+[` `Alt+]` | Go to tab |
-| `Alt+Shift+D` | Desktop mode |
-| `:qa`, `Ctrl+Q` twice, `Alt+Q`, or `exit` in the last shell | Quit |
+| `Enter` | New terminal (follows the layout) |
+| `v` / `-` | Split side by side / stacked |
+| `h` `j` `k` `l` or arrows | Focus the pane that way |
+| `H` `J` `K` `L` | Swap with that pane |
+| `Shift+arrows` | Move the border |
+| `z` / `=` | Zoom the pane / even out sizes |
+| `n` `p` / `Tab` | Next / previous pane |
+| `x` | Close the pane |
+| `g` / `G` | Next / previous layout |
+| `t` | New tab |
+| `1`…`9`, `[` `]` | Go to a tab |
+| `s` / `Space` | Find bar |
+| `d` | Desktop mode |
+| `q` | Quit |
+| `?` | Every key |
+| `Esc` | Back to the app |
 
 Drag a border to resize, double-click a title to zoom, and use the title's
 buttons to split, zoom or close.
 
 ### Desktop mode
 
-| Keys | Action |
+`Ctrl+G`, then:
+
+| Key | Action |
 |---|---|
-| `Alt+S` / `Alt+Space` | Launcher |
-| `Ctrl+G`, `F1`, `Alt+/` | All shortcuts; then press one |
-| `Alt+Enter` | New terminal |
-| `Alt+N` / `Alt+Tab` | Next window |
-| `Alt+W` | Close window |
-| `Alt+M` | Minimize |
-| `Alt+K` | Maximize or restore |
-| `Alt+Shift+H` / `Alt+Shift+L` | Snap to the left or right half |
-| `Alt+J` | Restore, then minimize |
-| `Alt+G` | Tile all windows |
-| `Alt+Arrows` | Move window |
-| `Alt+Shift+Arrows` | Resize window |
-| `Alt+Shift+D` | Tiling mode |
-| `:qa`, `Ctrl+Q` twice, `Alt+Q`, or `exit` in the last shell | Quit |
+| `Enter` | New terminal |
+| `n` / `Tab` | Next window |
+| arrows / `Shift+arrows` | Move / resize the window |
+| `z` | Maximize or restore |
+| `H` / `L` | Snap to the left / right half |
+| `m` / `j` | Minimize / restore |
+| `x` | Close the window |
+| `g` | Tile all windows |
+| `s` / `Space` | Launcher |
+| `d` | Tiling mode |
+| `q` | Quit |
+| `?` | Every key |
+| `Esc` | Back to the app |
+
+### Quitting
+
+Any of these:
+
+- `Ctrl+G` `q`.
+- `:qa` `Enter` at a shell prompt, as in vim. `:q` closes just that pane (the
+  last one quits).
+- `Ctrl+Q` twice at a shell prompt. In full-screen apps such as micro or vim,
+  `Ctrl+Q` goes to the app.
+- `exit` in the last shell.
 
 ### In every mode
 
-Every other key goes to the focused app. tuidesk leaves the Alt keys that
-shells and editors use alone: `Alt+B` `C` `D` `F` `L` `R` `T` `U` `Y` `.` and
-`Alt+Backspace` reach readline, Emacs and the rest.
+Every other key goes to the focused app.
 
 | Keys / mouse | Action |
 |---|---|
 | Wheel, `Shift+PgUp` / `Shift+PgDn` | Scroll back through the output |
 | Typing | Jump back to the bottom |
-| `:q` `Enter` at a shell prompt | Close the pane, as in vim (the last one quits tuidesk); `:qa` quits |
-| `Ctrl+Q` `Ctrl+Q` | Quit tuidesk (in full-screen apps such as micro or vim, `Ctrl+Q` goes to the app) |
 | Drag in a terminal | Select text; letting go copies it |
 | `Shift` + click or drag | Act on tuidesk instead of the app (select in mouse apps, move windows) |
 
 In full-screen apps (vim, less, htop) the wheel scrolls the app instead.
 
 Copying uses OSC 52, which most terminals support (kitty, WezTerm, iTerm2,
-Alacritty, foot, Windows Terminal; xterm with `allowWindowOps`). It also works
-over SSH. Inside tmux, run `set -g set-clipboard on`.
+Ghostty, Alacritty, foot, Windows Terminal; xterm with `allowWindowOps`). It
+also works over SSH. Inside tmux, run `set -g set-clipboard on`.
 
-If a shortcut does nothing in your terminal, `TUIDESK_KEYLOG=/tmp/keys.log
+If a key does nothing in your terminal, `TUIDESK_KEYLOG=/tmp/keys.log
 tuidesk` writes every key tuidesk receives to that file, to see what the
 terminal sends.
 
-**On a Mac**, Option types symbols (Option+S is ß or Ò) until you make it act
-as Alt: in Terminal, Settings → Profiles → Keyboard → "Use Option as Meta key";
-in iTerm2, Profiles → Keys → Left Option key: Esc+. Until then, use `Ctrl+G`
-then the key. Some desktops take `Alt+Space` for themselves; `Alt+S` always
-works.
+**On a Mac**, `Ctrl+G` works everywhere with no setup. Option types symbols
+(Option+S is ß or Ò) unless you make it act as Alt: in Ghostty, add
+`macos-option-as-alt = left` to its config; in Terminal, Settings → Profiles →
+Keyboard → "Use Option as Meta key"; in iTerm2, Profiles → Keys → Left Option
+key: Esc+.
 
 ### Find bar
 
