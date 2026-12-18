@@ -1368,6 +1368,20 @@ impl Desk {
         // Ctrl+Q twice quits, except in full-screen apps (micro, vim, htop),
         // which get Ctrl+Q as usual; a shell has no use for it.
         let ctrl_q = ctrl && !alt && matches!(k.code, KeyCode::Char('q' | 'Q'));
+        // Keys that type nothing (a modifier on its own, media keys) neither
+        // count nor cancel.
+        let typed = !matches!(
+            k.code,
+            KeyCode::Modifier(_)
+                | KeyCode::Media(_)
+                | KeyCode::Null
+                | KeyCode::CapsLock
+                | KeyCode::NumLock
+                | KeyCode::ScrollLock
+        );
+        if !typed {
+            return;
+        }
         let armed = self.quit_armed.take();
         if ctrl_q && !self.full_screen_app() {
             if armed.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
@@ -3145,6 +3159,15 @@ fn run(term: &mut DefaultTerminal, note: Option<String>) -> io::Result<()> {
     }
     let mut last_tick = String::new();
     let mut dirty = true;
+    // TUIDESK_KEYLOG=FILE records every key event, to find out what a
+    // terminal really sends.
+    let mut keylog = std::env::var_os("TUIDESK_KEYLOG").and_then(|p| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(p)
+            .ok()
+    });
 
     while !desk.quit {
         dirty |= desk.poll_windows();
@@ -3162,7 +3185,12 @@ fn run(term: &mut DefaultTerminal, note: Option<String>) -> io::Result<()> {
 
         if event::poll(Duration::from_millis(16))? {
             loop {
-                match event::read()? {
+                let ev = event::read()?;
+                if let (Some(log), Event::Key(k)) = (&mut keylog, &ev) {
+                    use std::io::Write as _;
+                    let _ = writeln!(log, "{k:?}");
+                }
+                match ev {
                     Event::Key(k) => desk.on_key(k),
                     Event::Mouse(m) => desk.on_mouse(m),
                     Event::Paste(s) => desk.on_paste(&s),

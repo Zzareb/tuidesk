@@ -280,6 +280,10 @@ Copying uses OSC 52, which most terminals support (kitty, WezTerm, iTerm2,
 Alacritty, foot, Windows Terminal; xterm with `allowWindowOps`). It also works
 over SSH. Inside tmux, run `set -g set-clipboard on`.
 
+If a shortcut does nothing in your terminal, `TUIDESK_KEYLOG=/tmp/keys.log
+tuidesk` writes every key tuidesk receives to that file, to see what the
+terminal sends.
+
 **On a Mac**, Option types symbols (Option+S is ß or Ò) until you make it act
 as Alt: in Terminal, Settings → Profiles → Keyboard → "Use Option as Meta key";
 in iTerm2, Profiles → Keys → Left Option key: Esc+. Until then, use `Ctrl+G`
