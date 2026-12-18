@@ -245,7 +245,10 @@ impl Desk {
             dividers: Vec::new(),
             resizing: None,
         };
-        d.toast_for("Alt+S  search    Alt+/  shortcuts", Duration::from_secs(6));
+        d.toast_for(
+            format!("{}  shortcuts and commands    Alt+S  search", cmd_label()),
+            Duration::from_secs(6),
+        );
         if theme::tiling() {
             d.switch_mode(true);
         }
@@ -594,9 +597,9 @@ impl Desk {
         self.switch_mode(on);
         theme::set_tiling(on, remember);
         self.toast(if on {
-            "Tiling mode    Alt+/  shortcuts    Alt+Shift+D  desktop"
+            format!("Tiling mode    {}  shortcuts", cmd_label())
         } else {
-            "Desktop mode    Alt+Shift+D  tiling"
+            format!("Desktop mode    {}  shortcuts", cmd_label())
         });
     }
 
@@ -606,15 +609,16 @@ impl Desk {
         if i >= LAYOUTS.len() {
             self.switch_mode(false);
             theme::set_tiling(false, true);
-            self.toast("Desktop mode    Alt+Shift+D  tiling    Alt+S  search");
+            self.toast(format!("Desktop mode    {}  shortcuts", cmd_label()));
         } else {
             self.switch_mode(true);
             theme::set_tiling(true, false);
             self.set_layout(i);
             self.toast_for(
                 format!(
-                    "{} layout    Alt+Enter  new pane    Alt+G  next layout    Alt+/  shortcuts",
-                    LAYOUTS[i]
+                    "{} layout    Alt+Enter  new pane    {}  all shortcuts",
+                    LAYOUTS[i],
+                    cmd_label()
                 ),
                 Duration::from_secs(6),
             );
@@ -1274,8 +1278,20 @@ impl Desk {
             return;
         }
 
+        // The shortcuts panel: the next key runs as if Alt were held. The
+        // command key again sends it to the app.
         if self.help {
             self.help = false;
+            if is_command_key(&k) {
+                self.send_key(&k);
+            } else if k.code != KeyCode::Esc {
+                let mut k = k;
+                k.modifiers.insert(KeyModifiers::ALT);
+                if matches!(k.code, KeyCode::Char(c) if c.is_ascii_uppercase()) {
+                    k.modifiers.insert(KeyModifiers::SHIFT);
+                }
+                self.alt_key(&k);
+            }
             return;
         }
 
@@ -1337,11 +1353,59 @@ impl Desk {
             return;
         }
 
-        if alt && self.tiling {
-            if self.tile_key(&k) {
-                return;
+        if is_command_key(&k) {
+            self.help = true;
+            return;
+        }
+        if alt && self.alt_key(&k) {
+            return;
+        }
+
+        if self.tiling && self.focused().is_none() && self.tabs[self.tab].focus.is_some() {
+            return; // a widget pane has focus: nothing to type into
+        }
+        match self.focused() {
+            Some(i) => {
+                // Shift+PgUp/PgDn (or Alt) page through the history
+                let page = self.wins[i].rows().saturating_sub(1).max(1) as isize;
+                let scroll = match k.code {
+                    KeyCode::PageUp if shift || alt => Some(page),
+                    KeyCode::PageDown if shift || alt => Some(-page),
+                    _ => None,
+                };
+                if let Some(lines) = scroll
+                    && self.wins[i].scroll_by(lines)
+                {
+                    return;
+                }
+                self.send_key(&k);
             }
-        } else if alt {
+            // empty desktop: typing starts a search
+            None => match k.code {
+                KeyCode::Char(ch) if !ctrl && !alt && ch != ' ' => self.open_menu(&ch.to_string()),
+                KeyCode::Char('q') if ctrl => self.quit = true,
+                _ => self.open_menu(""),
+            },
+        }
+    }
+
+    /// Send a key to the focused app, back at the bottom of its output.
+    fn send_key(&mut self, k: &KeyEvent) {
+        let Some(i) = self.focused() else { return };
+        let w = &mut self.wins[i];
+        w.scroll_to_bottom();
+        let app_cursor = w.parser.lock().unwrap().screen().application_cursor();
+        w.send(&key_bytes(k, app_cursor));
+    }
+
+    /// An Alt shortcut (or a key pressed in the shortcuts panel). Returns
+    /// false for keys it leaves to the app.
+    fn alt_key(&mut self, k: &KeyEvent) -> bool {
+        if self.tiling {
+            return self.tile_key(k);
+        }
+        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+        {
             let d = self.desktop();
             let (left, right) = self.halves();
             let mut handled = true;
@@ -1396,44 +1460,7 @@ impl Desk {
                 }
                 _ => handled = false,
             }
-            if handled {
-                return;
-            }
-        }
-
-        if self.tiling && self.focused().is_none() && self.tabs[self.tab].focus.is_some() {
-            return; // a widget pane has focus: nothing to type into
-        }
-        match self.focused() {
-            Some(i) => {
-                // Shift+PgUp/PgDn (or Alt) page through the history
-                let page = self.wins[i].rows().saturating_sub(1).max(1) as isize;
-                let scroll = match k.code {
-                    KeyCode::PageUp if shift || alt => Some(page),
-                    KeyCode::PageDown if shift || alt => Some(-page),
-                    _ => None,
-                };
-                if let Some(lines) = scroll
-                    && self.wins[i].scroll_by(lines)
-                {
-                    return;
-                }
-                self.wins[i].scroll_to_bottom();
-                let app_cursor = self.wins[i]
-                    .parser
-                    .lock()
-                    .unwrap()
-                    .screen()
-                    .application_cursor();
-                let bytes = key_bytes(&k, app_cursor);
-                self.wins[i].send(&bytes);
-            }
-            // empty desktop: typing starts a search
-            None => match k.code {
-                KeyCode::Char(ch) if !ctrl && !alt && ch != ' ' => self.open_menu(&ch.to_string()),
-                KeyCode::Char('q') if ctrl => self.quit = true,
-                _ => self.open_menu(""),
-            },
+            handled
         }
     }
 
@@ -2043,10 +2070,8 @@ impl Desk {
             }
         }
         if self.panes.is_empty() {
-            let lines = [
-                ("No panes here", t.text),
-                ("Alt+Enter  new terminal     Alt+S  search", t.overlay1),
-            ];
+            let hint = format!("Alt+Enter  new terminal     {}  shortcuts", cmd_label());
+            let lines = [("No panes here", t.text), (hint.as_str(), t.overlay1)];
             for (i, (text, col)) in lines.iter().enumerate() {
                 let x = d.x + d.width.saturating_sub(width(text)) / 2;
                 put(
@@ -2797,7 +2822,18 @@ impl Desk {
             .max()
             .unwrap_or(0) as u16;
         let w = (kw + vw + 9).max(40).min(a.width.saturating_sub(2));
-        let h = (keys.len() as u16 + 4).min(a.height);
+        let cmd = cmd_label();
+        let lines = [
+            "Hold Alt with a key, or press the key alone while this is open.".to_string(),
+            if cmd == "F1" {
+                "F1 opens this; press it twice to send F1 to the app.".to_string()
+            } else {
+                format!("{cmd} or F1 opens this; press it twice to send it to the app.")
+            },
+        ];
+        let lw = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as u16;
+        let w = w.max(lw + 6).min(a.width.saturating_sub(2));
+        let h = (keys.len() as u16 + 7).min(a.height);
         let r = Rect::new(
             a.x + (a.width - w) / 2,
             a.y + (a.height.saturating_sub(h)) / 2,
@@ -2810,22 +2846,89 @@ impl Desk {
             buf,
             r.x + 3,
             r.y + 1,
-            "Keyboard shortcuts",
+            "Shortcuts",
             Style::new().fg(c(t.text)).add_modifier(Modifier::BOLD),
         );
         put(
             buf,
-            r.right() - 17,
+            r.right() - 14,
             r.y + 1,
-            "any key closes",
+            "Esc closes",
             Style::new().fg(c(t.overlay0)),
         );
+        for (i, l) in lines.iter().enumerate() {
+            put(
+                buf,
+                r.x + 3,
+                r.y + 3 + i as u16,
+                l,
+                Style::new().fg(c(t.overlay1)),
+            );
+        }
         for (i, (k, v)) in keys.iter().enumerate() {
-            let y = r.y + 3 + i as u16;
+            let y = r.y + 6 + i as u16;
             put(buf, r.x + 3, y, k, Style::new().fg(c(t.mauve)));
             put(buf, r.x + 5 + kw, y, v, Style::new().fg(c(t.subtext1)));
         }
     }
+}
+
+/// A key spec from settings.conf ("ctrl+g", "ctrl+space", "f2", "none") as
+/// the key it names and its label. Anything it cannot read means Ctrl+G.
+fn parse_key(spec: &str) -> Option<(KeyCode, KeyModifiers, String)> {
+    let spec = spec.trim().to_lowercase();
+    if matches!(spec.as_str(), "none" | "off" | "") {
+        return None;
+    }
+    if let Some(n) = spec.strip_prefix('f').and_then(|n| n.parse::<u8>().ok())
+        && (1..=12).contains(&n)
+    {
+        return Some((KeyCode::F(n), KeyModifiers::NONE, format!("F{n}")));
+    }
+    let ctrl = |code, label: String| Some((code, KeyModifiers::CONTROL, label));
+    match spec
+        .strip_prefix("ctrl+")
+        .or_else(|| spec.strip_prefix("c-"))
+    {
+        Some("space") => ctrl(KeyCode::Char(' '), "Ctrl+Space".into()),
+        Some(k) if k.chars().count() == 1 => {
+            let ch = k.chars().next().unwrap();
+            ctrl(
+                KeyCode::Char(ch),
+                format!("Ctrl+{}", ch.to_ascii_uppercase()),
+            )
+        }
+        _ => ctrl(KeyCode::Char('g'), "Ctrl+G".into()),
+    }
+}
+
+/// The command key (`prefix` in settings.conf, Ctrl+G by default).
+fn command_key() -> Option<(KeyCode, KeyModifiers, String)> {
+    parse_key(&theme::prefix())
+}
+
+/// The command key, or F1: both open the shortcuts panel.
+fn is_command_key(k: &KeyEvent) -> bool {
+    let plain = !k
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT);
+    if k.code == KeyCode::F(1) && plain {
+        return true;
+    }
+    command_key().is_some_and(|(code, mods, _)| {
+        let other = KeyModifiers::ALT | KeyModifiers::CONTROL;
+        // terminals report Ctrl+letter in either case
+        let same = match (k.code, code) {
+            (KeyCode::Char(a), KeyCode::Char(b)) => a.eq_ignore_ascii_case(&b),
+            (a, b) => a == b,
+        };
+        same && (k.modifiers & other) == mods
+    })
+}
+
+/// How hints name the command key: "Ctrl+G" (or "F1" with none set).
+fn cmd_label() -> String {
+    command_key().map_or_else(|| "F1".into(), |(_, _, label)| label)
 }
 
 /// What an app can also be found by: its program name (not a long command line,
@@ -3081,6 +3184,34 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::fuzzy;
+
+    #[test]
+    fn command_key_specs() {
+        use super::{KeyCode as C, KeyModifiers as M};
+        let k = super::parse_key;
+        assert_eq!(
+            k("ctrl+g"),
+            Some((C::Char('g'), M::CONTROL, "Ctrl+G".into()))
+        );
+        assert_eq!(
+            k("Ctrl+B"),
+            Some((C::Char('b'), M::CONTROL, "Ctrl+B".into()))
+        );
+        assert_eq!(
+            k("ctrl+space"),
+            Some((C::Char(' '), M::CONTROL, "Ctrl+Space".into()))
+        );
+        assert_eq!(
+            k("ctrl+]"),
+            Some((C::Char(']'), M::CONTROL, "Ctrl+]".into()))
+        );
+        assert_eq!(k("f2"), Some((C::F(2), M::NONE, "F2".into())));
+        assert_eq!(k("none"), None);
+        assert_eq!(
+            k("nonsense"),
+            Some((C::Char('g'), M::CONTROL, "Ctrl+G".into()))
+        );
+    }
 
     #[test]
     fn base64_matches_the_standard() {

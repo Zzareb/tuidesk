@@ -209,12 +209,20 @@ remote `settings.conf`.
 
 ## Keys
 
+Every shortcut is Alt plus a key. **No Alt key, or Option types symbols on
+your Mac?** Press `Ctrl+G` (or `F1`): the shortcuts panel opens, and the next
+key runs as if Alt were held, so `Ctrl+G` `Q` quits, `Ctrl+G` `S` searches and
+`Ctrl+G` `Enter` opens a terminal. Press `Ctrl+G` or `F1` twice to send it to
+the app (micro and nano use `Ctrl+G` for help, htop and mc use `F1`). Another
+key can take its place: `prefix = ctrl+b` (or `ctrl+space`, `f2`, `none`) in
+settings.conf.
+
 ### Tiling mode
 
 | Keys | Action |
 |---|---|
 | `Alt+S` / `Alt+Space` | Find bar |
-| `Alt+/` | All shortcuts |
+| `Ctrl+G`, `F1`, `Alt+/` | All shortcuts; then press one |
 | `Alt+Enter` | New terminal (follows the layout) |
 | `Alt+\` / `Alt+-` | Split side by side / stacked |
 | `Alt+arrows` | Focus the pane that way |
@@ -228,7 +236,7 @@ remote `settings.conf`.
 | `Alt+Shift+T` | New tab |
 | `Alt+1`…`9`, `Alt+[` `Alt+]` | Go to tab |
 | `Alt+Shift+D` | Desktop mode |
-| `Alt+Q` | Quit |
+| `Alt+Q` (or `Ctrl+G` `Q`) | Quit |
 
 Drag a border to resize, double-click a title to zoom, and use the title's
 buttons to split, zoom or close.
@@ -238,7 +246,7 @@ buttons to split, zoom or close.
 | Keys | Action |
 |---|---|
 | `Alt+S` / `Alt+Space` | Launcher |
-| `Alt+/` | All shortcuts |
+| `Ctrl+G`, `F1`, `Alt+/` | All shortcuts; then press one |
 | `Alt+Enter` | New terminal |
 | `Alt+N` / `Alt+Tab` | Next window |
 | `Alt+W` | Close window |
@@ -250,7 +258,7 @@ buttons to split, zoom or close.
 | `Alt+Arrows` | Move window |
 | `Alt+Shift+Arrows` | Resize window |
 | `Alt+Shift+D` | Tiling mode |
-| `Alt+Q` | Quit |
+| `Alt+Q` (or `Ctrl+G` `Q`) | Quit |
 
 ### In every mode
 
@@ -271,9 +279,11 @@ Copying uses OSC 52, which most terminals support (kitty, WezTerm, iTerm2,
 Alacritty, foot, Windows Terminal; xterm with `allowWindowOps`). It also works
 over SSH. Inside tmux, run `set -g set-clipboard on`.
 
-**On a Mac**, make Option act as Alt: in Terminal, Settings → Profiles →
-Keyboard → "Use Option as Meta key"; in iTerm2, Profiles → Keys → Left Option
-key: Esc+. Some desktops take `Alt+Space` for themselves; `Alt+S` always works.
+**On a Mac**, Option types symbols (Option+S is ß or Ò) until you make it act
+as Alt: in Terminal, Settings → Profiles → Keyboard → "Use Option as Meta key";
+in iTerm2, Profiles → Keys → Left Option key: Esc+. Until then, use `Ctrl+G`
+then the key. Some desktops take `Alt+Space` for themselves; `Alt+S` always
+works.
 
 ### Find bar
 
@@ -312,6 +322,7 @@ widget = on
 round_caps = off       # Nerd Font mode
 scrollback = 3000      # lines of history per terminal; about 10 MB per
                        # 100-column pane when full
+prefix = ctrl+g        # opens the shortcuts panel; ctrl+<key>, f1-f12 or none
 ```
 
 ### Bundled micro and fzf

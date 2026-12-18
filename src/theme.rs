@@ -305,6 +305,18 @@ pub fn set_tiling(on: bool, save_it: bool) {
     }
 }
 
+static PREFIX: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+/// The command key as written in settings.conf (`prefix`): "ctrl+g" unless set.
+pub fn prefix() -> String {
+    let p = PREFIX.read().unwrap();
+    if p.is_empty() {
+        "ctrl+g".into()
+    } else {
+        p.clone()
+    }
+}
+
 static SCROLLBACK: AtomicUsize = AtomicUsize::new(3000);
 
 /// Lines of history each terminal keeps (`scrollback` in settings.conf).
@@ -367,6 +379,7 @@ pub fn load() {
             }
             "widget" => WIDGET.store(v != "off" && v != "false", Ordering::Relaxed),
             "round_caps" => ROUND.store(v == "on" || v == "true", Ordering::Relaxed),
+            "prefix" => *PREFIX.write().unwrap() = v.to_string(),
             "scrollback" => {
                 if let Ok(n) = v.parse::<usize>() {
                     SCROLLBACK.store(n.min(100_000), Ordering::Relaxed);
@@ -392,7 +405,7 @@ fn save() {
     };
     let _ = std::fs::create_dir_all(&dir);
     let body = format!(
-        "# tuidesk settings\nmode = {}\nlayout = {}\ntheme = {}\nwallpaper = {}\nwidget = {}\nround_caps = {}\nscrollback = {}\n",
+        "# tuidesk settings\nmode = {}\nlayout = {}\ntheme = {}\nwallpaper = {}\nwidget = {}\nround_caps = {}\nscrollback = {}\nprefix = {}\n",
         if tiling() { "tiling" } else { "desktop" },
         crate::tiles::LAYOUTS[layout()].to_lowercase(),
         th().name.to_lowercase().replace('é', "e"),
@@ -400,6 +413,7 @@ fn save() {
         if widget() { "on" } else { "off" },
         if round_caps() { "on" } else { "off" },
         scrollback(),
+        prefix(),
     );
     let _ = std::fs::write(dir.join("settings.conf"), body);
 }
