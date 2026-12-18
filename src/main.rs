@@ -148,6 +148,14 @@ fn fuzzy(query: &str, text: &str) -> Option<(i32, Vec<usize>)> {
 
 // ------------------------------------------------------------- desktop ----
 
+/// Text being selected in a window, in (row, col) of its visible view.
+struct Sel {
+    id: usize,
+    a: (u16, u16),
+    b: (u16, u16),
+    dragging: bool,
+}
+
 enum Drag {
     Move(u16), // x offset of the grab point within the title bar
     Resize,
@@ -173,6 +181,7 @@ struct Desk {
     help: bool,
     picker: Option<usize>, // first run: the highlighted layout choice
     start_dir: Option<std::path::PathBuf>, // where tuidesk was started
+    sel: Option<Sel>,
     drag: Option<Drag>,
     snap: Option<Rect>,
     captured: Option<usize>, // window id receiving a mouse press/drag/release
@@ -210,6 +219,7 @@ impl Desk {
             help: false,
             picker: theme::first_run().then(theme::layout),
             start_dir: std::env::current_dir().ok(),
+            sel: None,
             drag: None,
             snap: None,
             captured: None,
@@ -235,10 +245,7 @@ impl Desk {
             dividers: Vec::new(),
             resizing: None,
         };
-        d.toast_for(
-            "Alt+Space  search    Alt+/  shortcuts",
-            Duration::from_secs(6),
-        );
+        d.toast_for("Alt+S  search    Alt+/  shortcuts", Duration::from_secs(6));
         if theme::tiling() {
             d.switch_mode(true);
         }
@@ -580,20 +587,33 @@ impl Desk {
         self.new_tab_with(AppEntry::terminal());
     }
 
+    /// Switch between tiling and the desktop. From the launcher the choice is
+    /// remembered for next time; from the keyboard it lasts this session.
+    fn toggle_mode(&mut self, remember: bool) {
+        let on = !self.tiling;
+        self.switch_mode(on);
+        theme::set_tiling(on, remember);
+        self.toast(if on {
+            "Tiling mode    Alt+/  shortcuts    Alt+Shift+D  desktop"
+        } else {
+            "Desktop mode    Alt+Shift+D  tiling"
+        });
+    }
+
     /// The first-run choice: one of the layouts, or the floating desktop.
     fn pick(&mut self, i: usize) {
         self.picker = None;
         if i >= LAYOUTS.len() {
             self.switch_mode(false);
             theme::set_tiling(false, true);
-            self.toast("Desktop mode    Alt+D  tiling    Alt+Space  search");
+            self.toast("Desktop mode    Alt+Shift+D  tiling    Alt+S  search");
         } else {
             self.switch_mode(true);
             theme::set_tiling(true, false);
             self.set_layout(i);
             self.toast_for(
                 format!(
-                    "{} layout    Alt+T  new pane    Alt+R  next layout    Alt+/  shortcuts",
+                    "{} layout    Alt+Enter  new pane    Alt+G  next layout    Alt+/  shortcuts",
                     LAYOUTS[i]
                 ),
                 Duration::from_secs(6),
@@ -632,11 +652,11 @@ impl Desk {
             KeyCode::Char(' ') | KeyCode::Char('s') => self.open_menu(""),
             KeyCode::Char('/') | KeyCode::Char('?') => self.help = true,
             KeyCode::Char('q') => self.quit = true,
-            KeyCode::Char('d') => self.run(Action::Mode),
-            KeyCode::Char('t') => self.spawn(AppEntry::terminal()),
+            KeyCode::Char('D') => self.toggle_mode(false),
+            KeyCode::Enter => self.spawn(AppEntry::terminal()),
             KeyCode::Char('\\') | KeyCode::Char('|') => self.run(Action::Split(true)),
             KeyCode::Char('-') | KeyCode::Char('_') => self.run(Action::Split(false)),
-            KeyCode::Enter | KeyCode::Char('z') => {
+            KeyCode::Char('z') => {
                 let tab = &mut self.tabs[self.tab];
                 tab.zoom = !tab.zoom && tab.focus.is_some();
                 self.relayout();
@@ -651,8 +671,8 @@ impl Desk {
                     self.focus_pane(ids[(pos + 1) % ids.len()]);
                 }
             }
-            KeyCode::Char('r') => self.set_layout(self.tabs[self.tab].layout.map_or(0, |l| l + 1)),
-            KeyCode::Char('R') => self.set_layout(
+            KeyCode::Char('g') => self.set_layout(self.tabs[self.tab].layout.map_or(0, |l| l + 1)),
+            KeyCode::Char('G') => self.set_layout(
                 self.tabs[self.tab]
                     .layout
                     .map_or(0, |l| l + LAYOUTS.len() - 1),
@@ -663,17 +683,13 @@ impl Desk {
                 }
                 self.relayout();
             }
-            KeyCode::Char('c') => self.new_tab(),
+            KeyCode::Char('T') => self.new_tab(),
             KeyCode::Char('[') => self.go_tab((self.tab + self.tabs.len() - 1) % self.tabs.len()),
             KeyCode::Char(']') => self.go_tab((self.tab + 1) % self.tabs.len()),
             KeyCode::Char(ch @ '1'..='9') => self.go_tab(ch as usize - '1' as usize),
-            KeyCode::Char(ch) if vim(ch).is_some() => {
-                let dir = vim(ch).unwrap();
-                if shift || ch.is_ascii_uppercase() {
-                    self.swap_dir(dir);
-                } else {
-                    self.focus_dir(dir);
-                }
+            // Alt+Shift+H J K L swap; plain Alt+letters are left to the app
+            KeyCode::Char(ch) if (shift || ch.is_ascii_uppercase()) && vim(ch).is_some() => {
+                self.swap_dir(vim(ch).unwrap());
             }
             KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down => {
                 let dir = match k.code {
@@ -899,7 +915,7 @@ impl Desk {
             add(
                 icon("+", "\u{f067}"),
                 "New tab".into(),
-                "Alt+C",
+                "Alt+Shift+T",
                 "workspace",
                 t.teal,
                 Action::NewTab,
@@ -931,7 +947,7 @@ impl Desk {
             add(
                 icon("◩", "\u{f108}"),
                 "Desktop mode".into(),
-                "Alt+D",
+                "Alt+Shift+D",
                 "floating windows wallpaper",
                 t.peach,
                 Action::Mode,
@@ -948,7 +964,7 @@ impl Desk {
             add(
                 icon("◫", "\u{f0db}"),
                 "Tiling mode".into(),
-                "Alt+D",
+                "Alt+Shift+D",
                 "terminal split panes tabs layouts tmux",
                 t.peach,
                 Action::Mode,
@@ -1203,16 +1219,7 @@ impl Desk {
             Action::Tile => self.tile(),
             Action::Help => self.help = true,
             Action::Quit => self.quit = true,
-            Action::Mode => {
-                let on = !self.tiling;
-                self.switch_mode(on);
-                theme::set_tiling(on, true);
-                self.toast(if on {
-                    "Tiling mode    Alt+/  shortcuts    Alt+D  desktop"
-                } else {
-                    "Desktop mode    Alt+D  tiling"
-                });
-            }
+            Action::Mode => self.toggle_mode(true),
             Action::Layout(i) => self.set_layout(i),
             Action::Split(side) => {
                 self.split_next = Some(side);
@@ -1241,6 +1248,10 @@ impl Desk {
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         let shift = k.modifiers.contains(KeyModifiers::SHIFT);
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+
+        if self.sel.as_ref().is_some_and(|s| !s.dragging) {
+            self.sel = None;
+        }
 
         if let Some(sel) = self.picker {
             let n = LAYOUTS.len() + 1;
@@ -1344,9 +1355,9 @@ impl Desk {
                         self.wins[i].minimized = true;
                     }
                 }
-                KeyCode::Enter | KeyCode::Char('k') => self.toggle_max(),
-                KeyCode::Char('h') => self.place_focused(left),
-                KeyCode::Char('l') => self.place_focused(right),
+                KeyCode::Char('k') => self.toggle_max(),
+                KeyCode::Char('H') => self.place_focused(left),
+                KeyCode::Char('L') => self.place_focused(right),
                 KeyCode::Char('j') => {
                     if !self.unplace_focused()
                         && let Some(i) = self.focused()
@@ -1355,8 +1366,8 @@ impl Desk {
                     }
                 }
                 KeyCode::Char('g') => self.tile(),
-                KeyCode::Char('d') => self.run(Action::Mode),
-                KeyCode::Char('t') => self.spawn(AppEntry::terminal()),
+                KeyCode::Char('D') => self.toggle_mode(false),
+                KeyCode::Enter => self.spawn(AppEntry::terminal()),
                 KeyCode::Char('q') => self.quit = true,
                 KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down => {
                     if let Some(i) = self.focused() {
@@ -1395,6 +1406,19 @@ impl Desk {
         }
         match self.focused() {
             Some(i) => {
+                // Shift+PgUp/PgDn (or Alt) page through the history
+                let page = self.wins[i].rows().saturating_sub(1).max(1) as isize;
+                let scroll = match k.code {
+                    KeyCode::PageUp if shift || alt => Some(page),
+                    KeyCode::PageDown if shift || alt => Some(-page),
+                    _ => None,
+                };
+                if let Some(lines) = scroll
+                    && self.wins[i].scroll_by(lines)
+                {
+                    return;
+                }
+                self.wins[i].scroll_to_bottom();
                 let app_cursor = self.wins[i]
                     .parser
                     .lock()
@@ -1481,6 +1505,12 @@ impl Desk {
             self.menu_mouse(&m, p);
             return;
         }
+        if self.sel.as_ref().is_some_and(|s| s.dragging) && self.select_mouse(&m, p) {
+            return;
+        }
+        if matches!(m.kind, MouseEventKind::Down(_)) {
+            self.sel = None;
+        }
         if self.tiling {
             self.tile_mouse(m, p);
             return;
@@ -1507,6 +1537,14 @@ impl Desk {
                     }
                 } else if btn == MouseButton::Left {
                     self.click(p);
+                    // a press inside an app that doesn't use the mouse starts a selection
+                    if self.drag.is_none()
+                        && let Some(w) = self.wins.last()
+                        && !w.minimized
+                        && inner_of(w.rect).contains(p)
+                    {
+                        self.start_select(w.id, p);
+                    }
                 }
             }
             MouseEventKind::Drag(MouseButton::Left) => self.drag_to(p),
@@ -1624,6 +1662,11 @@ impl Desk {
                     && w.mouse(&m, false)
                 {
                     self.captured = Some(id);
+                } else if btn == MouseButton::Left
+                    && inner_of(r).contains(p)
+                    && self.wins.iter().any(|w| w.id == id)
+                {
+                    self.start_select(id, p);
                 }
             }
             MouseEventKind::Moved => {
@@ -1646,6 +1689,92 @@ impl Desk {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Begin selecting text in window `id` at `p`.
+    fn start_select(&mut self, id: usize, p: Position) {
+        if let Some(w) = self.wins.iter().find(|w| w.id == id) {
+            let at = view_point(w, p);
+            self.sel = Some(Sel {
+                id,
+                a: at,
+                b: at,
+                dragging: true,
+            });
+        }
+    }
+
+    /// Drag and release while selecting. Returns false if the event is not
+    /// part of the selection.
+    fn select_mouse(&mut self, m: &MouseEvent, p: Position) -> bool {
+        let Some(sel) = &mut self.sel else {
+            return false;
+        };
+        let Some(w) = self.wins.iter().find(|w| w.id == sel.id) else {
+            self.sel = None;
+            return false;
+        };
+        let inner = inner_of(w.rect);
+        match m.kind {
+            MouseEventKind::Drag(MouseButton::Left) => {
+                // past the top or bottom edge: scroll the history along
+                if p.y < inner.y && w.scroll_by(1) {
+                    sel.a.0 = (sel.a.0 + 1).min(inner.height.saturating_sub(1));
+                } else if p.y >= inner.bottom() && w.scrolled() > 0 && w.scroll_by(-1) {
+                    sel.a.0 = sel.a.0.saturating_sub(1);
+                }
+                sel.b = view_point(w, p);
+                true
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                sel.dragging = false;
+                if sel.a == sel.b {
+                    self.sel = None;
+                    return true;
+                }
+                let text = w.text_between(sel.a, sel.b);
+                let n = text.chars().count();
+                copy_to_clipboard(&text);
+                self.toast(format!(
+                    "Copied {n} character{}",
+                    if n == 1 { "" } else { "s" }
+                ));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Highlight the selected text.
+    fn draw_selection(&self, buf: &mut Buffer) {
+        let Some(sel) = &self.sel else { return };
+        let Some(w) = self.wins.iter().find(|w| w.id == sel.id) else {
+            return;
+        };
+        if (self.tiling && !self.panes.iter().any(|(id, _)| *id == sel.id)) || w.minimized {
+            return;
+        }
+        let t = th();
+        let inner = inner_of(w.rect);
+        let (start, end) = if sel.a <= sel.b {
+            (sel.a, sel.b)
+        } else {
+            (sel.b, sel.a)
+        };
+        for row in start.0..=end.0.min(inner.height.saturating_sub(1)) {
+            let from = if row == start.0 { start.1 } else { 0 };
+            let to = if row == end.0 {
+                end.1
+            } else {
+                inner.width.saturating_sub(1)
+            };
+            for col in from..=to.min(inner.width.saturating_sub(1)) {
+                if let Some(cell) = buf.cell_mut(Position::new(inner.x + col, inner.y + row)) {
+                    cell.set_bg(c(lerp(t.base, t.mauve, 0.45)))
+                        .set_fg(c(t.text));
+                }
+            }
         }
     }
 
@@ -1865,6 +1994,7 @@ impl Desk {
     /// Toast, launcher or help, and the focused app's cursor.
     fn draw_overlays(&mut self, f: &mut Frame, focus: Option<usize>) {
         let buf = f.buffer_mut();
+        self.draw_selection(buf);
         self.draw_toast(buf);
         if self.picker.is_some() {
             self.draw_picker(buf);
@@ -1876,7 +2006,7 @@ impl Desk {
             let w = &self.wins[i];
             let p = w.parser.lock().unwrap();
             let s = p.screen();
-            if !s.hide_cursor() {
+            if !s.hide_cursor() && s.scrollback() == 0 {
                 let (row, col) = s.cursor_position();
                 let inner = inner_of(w.rect);
                 if row < inner.height && col < inner.width {
@@ -1915,7 +2045,7 @@ impl Desk {
         if self.panes.is_empty() {
             let lines = [
                 ("No panes here", t.text),
-                ("Alt+T  new terminal     Alt+Space  search", t.overlay1),
+                ("Alt+Enter  new terminal     Alt+S  search", t.overlay1),
             ];
             for (i, (text, col)) in lines.iter().enumerate() {
                 let x = d.x + d.width.saturating_sub(width(text)) / 2;
@@ -2599,7 +2729,7 @@ impl Desk {
             buf,
             r.x + 3,
             r.bottom() - 2,
-            "←→ choose   ⏎ start   1-6 quick pick   change it later with Alt+R or Alt+D",
+            "←→ choose   ⏎ start   1-6 quick pick   change it later with Alt+G or Alt+Shift+D",
             Style::new().fg(c(t.overlay0)),
         );
     }
@@ -2608,51 +2738,65 @@ impl Desk {
         let t = th();
         let a = self.area;
         let tiling_keys: &[(&str, &str)] = &[
-            ("Alt+Space", "Search apps, layouts, settings"),
-            ("Alt+T", "New terminal (follows the layout)"),
+            ("Alt+S · Alt+Space", "Search apps, files, layouts, settings"),
+            ("Alt+Enter", "New terminal (follows the layout)"),
             ("Alt+\\ · Alt+-", "Split side by side / stacked"),
-            ("Alt+H J K L, arrows", "Focus the pane that way"),
+            ("Alt+arrows", "Focus the pane that way"),
             ("Alt+Shift+H J K L", "Swap with that pane"),
             ("Alt+Shift+arrows", "Move the border"),
-            ("Alt+Enter · Alt+Z", "Zoom the pane"),
-            ("Alt+R · Alt+Shift+R", "Next / previous layout"),
+            ("Alt+Z", "Zoom the pane"),
+            ("Alt+G · Alt+Shift+G", "Next / previous layout"),
             ("Alt+=", "Even out sizes"),
             ("Alt+N · Alt+Tab", "Next pane"),
             ("Alt+W", "Close pane"),
-            ("Alt+C", "New tab"),
+            ("Alt+Shift+T", "New tab"),
             ("Alt+1…9 · Alt+[ ]", "Go to tab"),
-            ("Alt+D", "Desktop mode"),
+            ("Alt+Shift+D", "Desktop mode"),
             ("Alt+Q", "Quit tuidesk"),
             ("", ""),
+            ("Wheel · Shift+PgUp/PgDn", "Scroll back through output"),
+            ("Drag in a pane", "Select and copy text"),
             ("Drag a border", "Resize panes"),
             ("Double-click title", "Zoom"),
-            ("Shift+mouse", "Bypass the app"),
+            ("Shift+mouse", "Select even in mouse apps"),
         ];
         let desktop_keys: &[(&str, &str)] = &[
-            ("Alt+Space", "Search apps, windows, settings"),
-            ("Alt+T", "New terminal"),
+            ("Alt+S · Alt+Space", "Search apps, files, windows, settings"),
+            ("Alt+Enter", "New terminal"),
             ("Alt+N · Alt+Tab", "Next window"),
             ("Alt+W", "Close window"),
             ("Alt+M", "Minimise"),
-            ("Alt+K · Alt+Enter", "Maximise / restore"),
-            ("Alt+H · Alt+L", "Snap left / right half"),
+            ("Alt+K", "Maximise / restore"),
+            ("Alt+Shift+H · L", "Snap left / right half"),
             ("Alt+J", "Restore, or minimise"),
             ("Alt+G", "Tile all windows"),
-            ("Alt+D", "Tiling mode: splits, layouts, tabs"),
+            ("Alt+Shift+D", "Tiling mode: splits, layouts, tabs"),
             ("Alt+Arrows", "Move window"),
             ("Alt+Shift+Arrows", "Resize window"),
             ("Alt+Q", "Quit tuidesk"),
             ("", ""),
+            ("Wheel · Shift+PgUp/PgDn", "Scroll back through output"),
+            ("Drag in a window", "Select and copy text"),
             ("Drag title to edge", "Snap (top maximises)"),
             ("Double-click title", "Maximise / restore"),
-            ("Shift+mouse", "Bypass the app, manage the window"),
+            ("Shift+mouse", "Select even in mouse apps"),
         ];
         let keys = if self.tiling {
             tiling_keys
         } else {
             desktop_keys
         };
-        let w = 58.min(a.width.saturating_sub(2));
+        let kw = keys
+            .iter()
+            .map(|(k, _)| k.chars().count())
+            .max()
+            .unwrap_or(0) as u16;
+        let vw = keys
+            .iter()
+            .map(|(_, v)| v.chars().count())
+            .max()
+            .unwrap_or(0) as u16;
+        let w = (kw + vw + 9).max(40).min(a.width.saturating_sub(2));
         let h = (keys.len() as u16 + 4).min(a.height);
         let r = Rect::new(
             a.x + (a.width - w) / 2,
@@ -2679,7 +2823,7 @@ impl Desk {
         for (i, (k, v)) in keys.iter().enumerate() {
             let y = r.y + 3 + i as u16;
             put(buf, r.x + 3, y, k, Style::new().fg(c(t.mauve)));
-            put(buf, r.x + 24, y, v, Style::new().fg(c(t.subtext1)));
+            put(buf, r.x + 5 + kw, y, v, Style::new().fg(c(t.subtext1)));
         }
     }
 }
@@ -2694,6 +2838,42 @@ fn app_keywords(a: &AppEntry) -> String {
         .first()
         .map(|p| p.rsplit('/').next().unwrap_or(p).to_string())
         .unwrap_or_else(|| "shell terminal".into())
+}
+
+/// The (row, col) of `p` in a window's view, clamped to its inside.
+fn view_point(w: &Win, p: Position) -> (u16, u16) {
+    let inner = inner_of(w.rect);
+    let row = p.y.clamp(inner.y, inner.bottom().saturating_sub(1)) - inner.y;
+    let col = p.x.clamp(inner.x, inner.right().saturating_sub(1)) - inner.x;
+    (row, col)
+}
+
+/// Put text on the clipboard of the terminal tuidesk runs in (OSC 52). Works
+/// over SSH, and in tmux with `set-clipboard on`.
+fn copy_to_clipboard(text: &str) {
+    use std::io::Write;
+    let mut out = io::stdout().lock();
+    let _ = write!(out, "\x1b]52;c;{}\x07", base64(text.as_bytes()));
+    let _ = out.flush();
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &b)| n | (b as u32) << (16 - 8 * i));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// A small rounded box for the layout diagrams, optionally filled.
@@ -2794,7 +2974,14 @@ fn scroll_keys(w: &mut Win, m: &MouseEvent) {
             p.screen().application_cursor(),
         )
     };
-    if alt_screen {
+    if !alt_screen {
+        // the shell and other line-based output: scroll the history
+        w.scroll_by(if matches!(m.kind, MouseEventKind::ScrollUp) {
+            3
+        } else {
+            -3
+        });
+    } else {
         let up = matches!(m.kind, MouseEventKind::ScrollUp);
         let seq: &[u8] = match (up, app_cursor) {
             (true, true) => b"\x1bOA",
@@ -2894,6 +3081,20 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::fuzzy;
+
+    #[test]
+    fn base64_matches_the_standard() {
+        for (raw, enc) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("héllo ✓", "aMOpbGxvIOKckw=="),
+        ] {
+            assert_eq!(super::base64(raw.as_bytes()), enc);
+        }
+    }
 
     #[test]
     fn fuzzy_prefers_word_starts_and_runs() {

@@ -646,6 +646,30 @@ pub fn draw_window(
             }
         }
     }
+
+    // scrolled back into the history: say how far, and how to get back
+    let back = screen.scrollback();
+    if back > 0 {
+        let t = th();
+        let note = format!(" ↑ {back} lines  ·  type or Shift+PgDn to return ");
+        let short = format!(" ↑ {back} ");
+        let note = if width(&note) + 2 <= inner.width {
+            note
+        } else {
+            short
+        };
+        let x = inner.right().saturating_sub(width(&note) + 1);
+        put(
+            buf,
+            x,
+            inner.y,
+            &note,
+            Style::new()
+                .fg(c(t.base))
+                .bg(c(t.mauve))
+                .add_modifier(Modifier::BOLD),
+        );
+    }
 }
 
 /// Where a snapped window would land, drawn while dragging.

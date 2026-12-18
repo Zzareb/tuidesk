@@ -31,18 +31,21 @@ JetBrains Mono Nerd Font built in.
   runs in a terminal runs here, mouse included (SGR, UTF-8 and X10 mouse
   modes). Window titles follow the app (`OSC 0/2`), and a bell in a
   background window gives it an attention marker and a toast.
-- **Find bar** (`Alt+Space`, or just start typing on the desktop). One search
+- **Find bar** (`Alt+S` or `Alt+Space`, or just start typing on the desktop). One search
   over apps, open windows, files in your home folder (ranked by fzf) and
   settings, in sections, with a syntax-highlighted preview of the selected
   file. `Enter` edits it, `Alt+Enter` opens it read-only, `Ctrl+T` opens it
   (or an app) in a new tab. "Edit settings" and "Edit apps" open the config
   files.
-- **Tiling mode**, the default (`Alt+D` switches to the desktop and back).
+- **Tiling mode**, the default (`Alt+Shift+D` switches to the desktop and back).
   Terminals that split the screen: Tall, Wide, Grid, Columns and Rows layouts,
   manual splits, zoom and tabs. Drag a border, or press `Alt+Shift+arrows`, to
   resize; `Alt+=` evens sizes out. Your windows move across when you switch.
   A new pane or window opens in the folder the focused one is working in
   (even when an editor is running there), else where you started tuidesk.
+- **Scrollback, select and copy.** Each terminal keeps 10,000 lines of
+  history: scroll with the wheel or `Shift+PgUp` / `Shift+PgDn`, and typing
+  jumps back to the bottom. Drag across text to copy it to your clipboard.
 - **Widget panes.** A Clock (the desktop's big clock, date and system line)
   and a System pane (CPU and memory bars, a CPU history graph, load and
   uptime) tile next to your terminals.
@@ -127,9 +130,10 @@ Pick with the arrows, `1`–`6` or the mouse, then press `Enter` (`Esc` keeps
 Tall). The choice is saved to `settings.conf` as `mode` and `layout`, so
 later runs go straight in. Change it any time:
 
-- `Alt+R` / `Alt+Shift+R` cycle layouts, or search "layout" in the find bar.
+- `Alt+G` / `Alt+Shift+G` cycle layouts, or search "layout" in the find bar.
   The last one you use becomes the default for new tabs.
-- `Alt+D` switches between tiling and the desktop.
+- `Alt+Shift+D` switches between tiling and the desktop for this session;
+  the setting (or the "Desktop mode" item in the find bar) keeps it.
 - `tuidesk --tiles` or `tuidesk --desktop` start in that mode and remember it.
 - Delete `~/.config/tuidesk/settings.conf` to see the picker again.
 
@@ -176,20 +180,22 @@ remote `settings.conf`.
 
 | Keys | Action |
 |---|---|
-| `Alt+Space` | Find bar |
-| `Alt+T` | New terminal (follows the layout) |
+| `Alt+S` / `Alt+Space` | Find bar |
+| `Alt+/` | All shortcuts |
+| `Alt+Enter` | New terminal (follows the layout) |
 | `Alt+\` / `Alt+-` | Split side by side / stacked |
-| `Alt+H J K L`, `Alt+arrows` | Focus the pane that way |
+| `Alt+arrows` | Focus the pane that way |
 | `Alt+Shift+H J K L` | Swap with that pane |
 | `Alt+Shift+arrows` | Move the border |
-| `Alt+Enter` / `Alt+Z` | Zoom the pane |
-| `Alt+R` / `Alt+Shift+R` | Next / previous layout |
+| `Alt+Z` | Zoom the pane |
+| `Alt+G` / `Alt+Shift+G` | Next / previous layout |
 | `Alt+=` | Even out sizes |
 | `Alt+N` / `Alt+Tab` | Next pane |
 | `Alt+W` | Close pane |
-| `Alt+C` | New tab |
+| `Alt+Shift+T` | New tab |
 | `Alt+1`…`9`, `Alt+[` `Alt+]` | Go to tab |
-| `Alt+D` | Desktop mode |
+| `Alt+Shift+D` | Desktop mode |
+| `Alt+Q` | Quit |
 
 Drag a border to resize, double-click a title to zoom, and use the title's
 buttons to split, zoom or close.
@@ -198,22 +204,43 @@ buttons to split, zoom or close.
 
 | Keys | Action |
 |---|---|
-| `Alt+Space` / `Alt+S` | Launcher |
+| `Alt+S` / `Alt+Space` | Launcher |
 | `Alt+/` | All shortcuts |
-| `Alt+T` | New terminal |
+| `Alt+Enter` | New terminal |
 | `Alt+N` / `Alt+Tab` | Next window |
 | `Alt+W` | Close window |
 | `Alt+M` | Minimize |
-| `Alt+Enter` / `Alt+K` | Maximize or restore |
-| `Alt+H` / `Alt+L` | Snap to the left or right half |
+| `Alt+K` | Maximize or restore |
+| `Alt+Shift+H` / `Alt+Shift+L` | Snap to the left or right half |
 | `Alt+J` | Restore, then minimize |
 | `Alt+G` | Tile all windows |
 | `Alt+Arrows` | Move window |
 | `Alt+Shift+Arrows` | Resize window |
+| `Alt+Shift+D` | Tiling mode |
 | `Alt+Q` | Quit |
 
-Every other key goes to the focused app. Hold `Shift` while clicking or
-dragging to act on the desktop instead of the app.
+### In every mode
+
+Every other key goes to the focused app. tuidesk leaves the Alt keys that
+shells and editors use alone: `Alt+B` `C` `D` `F` `L` `R` `T` `U` `Y` `.` and
+`Alt+Backspace` reach readline, Emacs and the rest.
+
+| Keys / mouse | Action |
+|---|---|
+| Wheel, `Shift+PgUp` / `Shift+PgDn` | Scroll back through the output |
+| Typing | Jump back to the bottom |
+| Drag in a terminal | Select text; letting go copies it |
+| `Shift` + click or drag | Act on tuidesk instead of the app (select in mouse apps, move windows) |
+
+In full-screen apps (vim, less, htop) the wheel scrolls the app instead.
+
+Copying uses OSC 52, which most terminals support (kitty, WezTerm, iTerm2,
+Alacritty, foot, Windows Terminal; xterm with `allowWindowOps`). It also works
+over SSH. Inside tmux, run `set -g set-clipboard on`.
+
+**On a Mac**, make Option act as Alt: in Terminal, Settings → Profiles →
+Keyboard → "Use Option as Meta key"; in iTerm2, Profiles → Keys → Left Option
+key: Esc+. Some desktops take `Alt+Space` for themselves; `Alt+S` always works.
 
 ### Find bar
 

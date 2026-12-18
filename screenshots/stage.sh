@@ -31,7 +31,7 @@ shot 00-first-run 0.8
 echo "Mocha · Sunset"
 start mocha sunset
 shot 01-desktop 1.5
-k M-t; sleep 0.6; rep 12 M-S-Left; rep 8 M-S-Up; rep 8 M-Right; term_demo
+k M-Enter; sleep 0.6; rep 12 M-S-Left; rep 8 M-S-Up; rep 8 M-Right; term_demo
 k M-s; k m; k o; k n; k Enter; sleep 1; rep 18 M-S-Left; rep 9 M-S-Up; rep 26 M-Right; rep 11 M-Down
 shot 02-windows 2
 k M-Space; k t; k h; k e; shot 03-launcher 0.8; k Escape; k Escape
@@ -39,11 +39,11 @@ k M-Space; k t; k h; k e; shot 03-launcher 0.8; k Escape; k Escape
 mouse 0 70 14 M; mouse 32 40 10 M; mouse 32 1 10 M
 shot 04-snap-preview 0.6
 mouse 0 1 10 m
-k M-n; k M-l; shot 05-snapped 1.2
+k M-n; k M-L; shot 05-snapped 1.2
 
 echo "Latte · Aurora"
 start latte aurora
-k M-t; sleep 0.5; term_demo
+k M-Enter; sleep 0.5; term_demo
 k M-Space; k f; k i; k l; k Enter; sleep 0.8
 k M-Space; k m; k o; k n; k Enter; sleep 0.8
 k M-g; shot 06-latte-tiled 1.5
@@ -59,7 +59,7 @@ k "(for i in 1 2 3; do timeout 4 sh -c 'while :; do :; done' & done; sleep 5; fo
 term_demo
 k M-Space; k c; k l; k o; k c; k k; k Enter; sleep 0.4
 k M-Space; k s; k y; k s; k t; k Enter; sleep 0.4
-k M-c; sleep 0.5; k M-Space; k e; k d; k Enter; sleep 0.6; k M-1; sleep 0.3; k M-h
+k M-T; sleep 0.5; k M-Space; k e; k d; k Enter; sleep 0.6; k M-1; sleep 0.3; k M-Left
 shot 08-tiling 14
 
 echo "Tiling · Frappé"
@@ -67,7 +67,7 @@ start frappe sunset tiling
 k "clear; printf '\e]0;~/notes\a'; ls --color=always -C -w 40 /usr" Enter
 k 'M-\'; sleep 0.5; k "clear; printf '\e]0;~/build\a'; seq -f 'line %g' 6" Enter
 k M--; sleep 0.5; k "clear; printf '\e]0;~/logs\a'; date" Enter
-k M-h; k M--; sleep 0.5; k "clear; printf '\e]0;~/scratch\a'" Enter
+k M-Left; k M--; sleep 0.5; k "clear; printf '\e]0;~/scratch\a'" Enter
 k M-Space; k l; k a; k y; shot 09-tiling-layouts 5
 
 echo "Find bar · Mocha"
@@ -76,6 +76,6 @@ k "cd ~/projects/shop && clear" Enter
 k M-Space; sleep 0.3; k -l "stock"; sleep 1; shot 10-find 1.5
 rep 5 BSpace; k -l "app.py"; sleep 1; k Enter; sleep 1.5
 k M-Space; sleep 0.3; k -l "sales"; sleep 1; k M-Enter; sleep 1
-k M-h; shot 11-edit-and-view 1.5
+k M-Left; shot 11-edit-and-view 1.5
 
 tmux -L shot kill-server; rm -f "$CONF"

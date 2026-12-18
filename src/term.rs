@@ -164,6 +164,9 @@ pub struct Win {
     pub child: Box<dyn Child + Send + Sync>,
 }
 
+/// Lines of history each terminal keeps.
+pub const SCROLLBACK: usize = 10_000;
+
 pub fn nz(v: u16) -> NonZeroU16 {
     NonZeroU16::new(v.max(1)).unwrap()
 }
@@ -221,7 +224,7 @@ impl Win {
         let parser = Arc::new(Mutex::new(vt100::Parser::new_with_callbacks(
             nz(inner.height),
             nz(inner.width),
-            0,
+            SCROLLBACK,
             Events::default(),
         )));
         let mut reader = pair.master.try_clone_reader()?;
@@ -236,7 +239,19 @@ impl Win {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
                         let bytes = dec.filter(&buf[..n]);
-                        p.lock().unwrap().process(&bytes);
+                        let mut parser = p.lock().unwrap();
+                        // while scrolled back, keep the same lines in view as
+                        // new output pushes rows into the history
+                        let (offset, before) = (
+                            parser.screen().scrollback(),
+                            parser.screen().scrollback_len(),
+                        );
+                        parser.process(&bytes);
+                        if offset > 0 {
+                            let grown = parser.screen().scrollback_len().saturating_sub(before);
+                            parser.screen_mut().set_scrollback(offset + grown);
+                        }
+                        drop(parser);
                         let _ = tx.send(());
                     }
                 }
@@ -316,6 +331,51 @@ impl Win {
             }
             None => false,
         }
+    }
+
+    /// How many lines back from the live screen the view is.
+    pub fn scrolled(&self) -> usize {
+        self.parser.lock().unwrap().screen().scrollback()
+    }
+
+    /// Scroll the view by `lines` (positive: back into history). Full-screen
+    /// apps have no history; returns false so the caller can do otherwise.
+    pub fn scroll_by(&self, lines: isize) -> bool {
+        let mut parser = self.parser.lock().unwrap();
+        let screen = parser.screen_mut();
+        if screen.alternate_screen() {
+            return false;
+        }
+        let to = (screen.scrollback() as isize + lines).max(0) as usize;
+        screen.set_scrollback(to);
+        true
+    }
+
+    /// Back to the live screen (on typing).
+    pub fn scroll_to_bottom(&self) {
+        let mut parser = self.parser.lock().unwrap();
+        if parser.screen().scrollback() > 0 {
+            parser.screen_mut().set_scrollback(0);
+        }
+    }
+
+    /// Lines visible in the window.
+    pub fn rows(&self) -> u16 {
+        inner_of(self.rect).height
+    }
+
+    /// The text between two (row, col) points of the view, both included.
+    pub fn text_between(&self, a: (u16, u16), b: (u16, u16)) -> String {
+        let (start, end) = if a <= b { (a, b) } else { (b, a) };
+        let parser = self.parser.lock().unwrap();
+        let text = parser
+            .screen()
+            .contents_between(start.0, start.1, end.0, end.1 + 1);
+        // trailing blanks on each line are padding, not text
+        text.lines()
+            .map(str::trim_end)
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     pub fn wants_mouse(&self) -> bool {
