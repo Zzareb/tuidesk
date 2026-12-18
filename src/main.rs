@@ -1413,6 +1413,16 @@ impl Desk {
                 {
                     return;
                 }
+                if let Some(all) = self.vim_quit(i, &k) {
+                    if !all {
+                        self.close_focused();
+                    }
+                    // like vim: :q on the last window leaves too
+                    if all || self.wins.is_empty() {
+                        self.quit = true;
+                    }
+                    return;
+                }
                 self.send_key(&k);
             }
             // empty desktop: typing starts a search
@@ -1420,6 +1430,51 @@ impl Desk {
                 KeyCode::Char(ch) if !ctrl && !alt && ch != ' ' => self.open_menu(&ch.to_string()),
                 _ => self.open_menu(""),
             },
+        }
+    }
+
+    /// vim's `:q` (close this pane) or `:qa` (quit tuidesk), typed at a shell
+    /// prompt and ended with Enter: Some(all). Elsewhere (vim, ghci, any
+    /// program the shell started) the keys go to the app as usual.
+    fn vim_quit(&mut self, i: usize, k: &KeyEvent) -> Option<bool> {
+        let w = &mut self.wins[i];
+        let plain = !k
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        match k.code {
+            KeyCode::Enter if plain => {
+                let line = std::mem::take(&mut w.typed);
+                if !std::mem::replace(&mut w.typed_plain, true) {
+                    return None;
+                }
+                let all = match line.trim() {
+                    ":q" | ":q!" | ":quit" | ":wq" | ":x" => false,
+                    ":qa" | ":qa!" | ":qall" | ":quitall" | ":wqa" | ":xa" => true,
+                    _ => return None,
+                };
+                w.at_shell().then_some(all)
+            }
+            KeyCode::Char(c) if plain => {
+                w.typed.push(c);
+                if w.typed.len() > 12 {
+                    w.typed_plain = false;
+                }
+                None
+            }
+            KeyCode::Backspace if plain => {
+                w.typed.pop();
+                None
+            }
+            // Ctrl+C and Ctrl+U start the line over
+            KeyCode::Char('c' | 'u') if !plain => {
+                w.typed.clear();
+                w.typed_plain = true;
+                None
+            }
+            _ => {
+                w.typed_plain = false;
+                None
+            }
         }
     }
 
@@ -1516,6 +1571,7 @@ impl Desk {
             return;
         }
         if let Some(i) = self.focused() {
+            self.wins[i].typed_plain = false;
             let bracketed = self.wins[i]
                 .parser
                 .lock()
@@ -2827,6 +2883,7 @@ impl Desk {
                 "Ctrl+Q twice · Alt+Q",
                 "Quit tuidesk (or exit the last shell)",
             ),
+            (":q · :qa at a prompt", "Close the pane · quit tuidesk"),
             ("", ""),
             ("Wheel · Shift+PgUp/PgDn", "Scroll back through output"),
             ("Drag in a pane", "Select and copy text"),
@@ -2851,6 +2908,7 @@ impl Desk {
                 "Ctrl+Q twice · Alt+Q",
                 "Quit tuidesk (or exit the last shell)",
             ),
+            (":q · :qa at a prompt", "Close the pane · quit tuidesk"),
             ("", ""),
             ("Wheel · Shift+PgUp/PgDn", "Scroll back through output"),
             ("Drag in a window", "Select and copy text"),

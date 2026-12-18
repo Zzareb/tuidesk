@@ -162,6 +162,10 @@ pub struct Win {
     writer: Box<dyn Write + Send>,
     master: Box<dyn MasterPty + Send>,
     pub child: Box<dyn Child + Send + Sync>,
+    /// What was typed since the last Enter, while it is plain typing (no
+    /// arrows, tab or history): to catch vim's `:q` at a shell prompt.
+    pub typed: String,
+    pub typed_plain: bool,
 }
 
 pub fn nz(v: u16) -> NonZeroU16 {
@@ -269,6 +273,8 @@ impl Win {
             writer,
             master: pair.master,
             child,
+            typed: String::new(),
+            typed_plain: true,
         })
     }
 
@@ -283,6 +289,15 @@ impl Win {
             .into_iter()
             .flatten()
             .find_map(process_cwd)
+    }
+
+    /// Whether the shell itself is in the foreground (at its prompt), not a
+    /// program it started.
+    pub fn at_shell(&self) -> bool {
+        match (self.master.process_group_leader(), self.child.process_id()) {
+            (Some(fg), Some(shell)) => u32::try_from(fg).is_ok_and(|fg| fg == shell),
+            _ => false,
+        }
     }
 
     pub fn set_rect(&mut self, rect: Rect) {

@@ -236,7 +236,7 @@ settings.conf.
 | `Alt+Shift+T` | New tab |
 | `Alt+1`…`9`, `Alt+[` `Alt+]` | Go to tab |
 | `Alt+Shift+D` | Desktop mode |
-| `Ctrl+Q` twice, `Alt+Q`, or `exit` in the last shell | Quit |
+| `:qa`, `Ctrl+Q` twice, `Alt+Q`, or `exit` in the last shell | Quit |
 
 Drag a border to resize, double-click a title to zoom, and use the title's
 buttons to split, zoom or close.
@@ -258,7 +258,7 @@ buttons to split, zoom or close.
 | `Alt+Arrows` | Move window |
 | `Alt+Shift+Arrows` | Resize window |
 | `Alt+Shift+D` | Tiling mode |
-| `Ctrl+Q` twice, `Alt+Q`, or `exit` in the last shell | Quit |
+| `:qa`, `Ctrl+Q` twice, `Alt+Q`, or `exit` in the last shell | Quit |
 
 ### In every mode
 
@@ -270,6 +270,7 @@ shells and editors use alone: `Alt+B` `C` `D` `F` `L` `R` `T` `U` `Y` `.` and
 |---|---|
 | Wheel, `Shift+PgUp` / `Shift+PgDn` | Scroll back through the output |
 | Typing | Jump back to the bottom |
+| `:q` `Enter` at a shell prompt | Close the pane, as in vim (the last one quits tuidesk); `:qa` quits |
 | `Ctrl+Q` `Ctrl+Q` | Quit tuidesk (in full-screen apps such as micro or vim, `Ctrl+Q` goes to the app) |
 | Drag in a terminal | Select text; letting go copies it |
 | `Shift` + click or drag | Act on tuidesk instead of the app (select in mouse apps, move windows) |
