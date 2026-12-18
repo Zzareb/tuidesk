@@ -172,6 +172,7 @@ struct Desk {
     menu: Option<Menu>,
     help: bool,
     picker: Option<usize>, // first run: the highlighted layout choice
+    start_dir: Option<std::path::PathBuf>, // where tuidesk was started
     drag: Option<Drag>,
     snap: Option<Rect>,
     captured: Option<usize>, // window id receiving a mouse press/drag/release
@@ -208,6 +209,7 @@ impl Desk {
             menu: None,
             help: false,
             picker: theme::first_run().then(theme::layout),
+            start_dir: std::env::current_dir().ok(),
             drag: None,
             snap: None,
             captured: None,
@@ -317,7 +319,13 @@ impl Desk {
         } else {
             self.float_rect(self.next_id)
         };
-        match Win::spawn(&app, rect, self.next_id, self.tx.clone()) {
+        // new terminals open where the focused one is working, else where
+        // tuidesk was started
+        let cwd = self
+            .focused()
+            .and_then(|i| self.wins[i].cwd())
+            .or_else(|| self.start_dir.clone());
+        match Win::spawn(&app, rect, self.next_id, self.tx.clone(), cwd.as_deref()) {
             Ok(win) => {
                 let id = win.id;
                 self.next_id += 1;

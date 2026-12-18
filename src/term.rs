@@ -4,6 +4,7 @@
 use std::{
     io::{Read, Write},
     num::NonZeroU16,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
     thread,
     time::Instant,
@@ -182,6 +183,7 @@ impl Win {
         rect: Rect,
         id: usize,
         tx: mpsc::Sender<()>,
+        cwd: Option<&Path>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let inner = inner_of(rect);
         let pair = native_pty_system().openpty(PtySize {
@@ -205,8 +207,13 @@ impl Win {
         for (k, v) in crate::tools::env() {
             cmd.env(k, v);
         }
-        if let Some(home) = std::env::var_os("HOME") {
-            cmd.cwd(home);
+        match cwd {
+            Some(dir) => cmd.cwd(dir),
+            None => {
+                if let Some(home) = std::env::var_os("HOME") {
+                    cmd.cwd(home);
+                }
+            }
         }
         let child = pair.slave.spawn_command(cmd)?;
         drop(pair.slave);
@@ -251,6 +258,19 @@ impl Win {
             master: pair.master,
             child,
         })
+    }
+
+    /// The folder this window's app is working in: the foreground process's
+    /// (say, an editor started after a `cd`), else the shell's.
+    pub fn cwd(&self) -> Option<PathBuf> {
+        let foreground = self
+            .master
+            .process_group_leader()
+            .and_then(|p| u32::try_from(p).ok());
+        [foreground, self.child.process_id()]
+            .into_iter()
+            .flatten()
+            .find_map(process_cwd)
     }
 
     pub fn set_rect(&mut self, rect: Rect) {
@@ -466,9 +486,70 @@ pub fn mouse_bytes(
     })
 }
 
+#[cfg(target_os = "linux")]
+fn process_cwd(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd"))
+        .ok()
+        .filter(|p| p.is_dir())
+}
+
+#[cfg(target_os = "macos")]
+fn process_cwd(pid: u32) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+    // SAFETY: the buffer is a zeroed proc_vnodepathinfo of exactly `size` bytes
+    let got = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::c_int,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            (&mut info as *mut libc::proc_vnodepathinfo).cast(),
+            size,
+        )
+    };
+    if got != size {
+        return None;
+    }
+    // SAFETY: the kernel writes a NUL-terminated path into vip_path
+    let raw =
+        unsafe { std::ffi::CStr::from_ptr(info.pvi_cdir.vip_path.as_ptr().cast::<libc::c_char>()) };
+    let path = PathBuf::from(std::ffi::OsStr::from_bytes(raw.to_bytes()));
+    path.is_dir().then_some(path)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn process_cwd(_pid: u32) -> Option<PathBuf> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn windows_start_in_the_given_folder_and_report_it() {
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let app = AppEntry {
+            name: "sh".into(),
+            glyph: ">".into(),
+            nerd: ">".into(),
+            cmd: vec!["sleep".into(), "5".into()],
+        };
+        let (tx, _rx) = mpsc::channel();
+        let mut w = Win::spawn(&app, Rect::new(0, 0, 40, 10), 1, tx, Some(&dir)).unwrap();
+        let mut seen = None;
+        for _ in 0..50 {
+            seen = w.cwd();
+            if seen.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = w.child.kill();
+        assert_eq!(seen.map(|p| p.canonicalize().unwrap()), Some(dir));
+    }
 
     #[test]
     fn dec_graphics_maps_line_drawing() {

@@ -41,6 +41,8 @@ JetBrains Mono Nerd Font built in.
   Terminals that split the screen: Tall, Wide, Grid, Columns and Rows layouts,
   manual splits, zoom and tabs. Drag a border, or press `Alt+Shift+arrows`, to
   resize; `Alt+=` evens sizes out. Your windows move across when you switch.
+  A new pane or window opens in the folder the focused one is working in
+  (even when an editor is running there), else where you started tuidesk.
 - **Widget panes.** A Clock (the desktop's big clock, date and system line)
   and a System pane (CPU and memory bars, a CPU history graph, load and
   uptime) tile next to your terminals.
