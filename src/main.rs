@@ -179,6 +179,8 @@ struct Desk {
     wins: Vec<Win>, // z-order: last is on top
     menu: Option<Menu>,
     help: bool,
+    /// When Ctrl+Q was pressed at a shell: a second one soon after quits.
+    quit_armed: Option<Instant>,
     picker: Option<usize>, // first run: the highlighted layout choice
     start_dir: Option<std::path::PathBuf>, // where tuidesk was started
     sel: Option<Sel>,
@@ -217,6 +219,7 @@ impl Desk {
             wins: Vec::new(),
             menu: None,
             help: false,
+            quit_armed: None,
             picker: theme::first_run().then(theme::layout),
             start_dir: std::env::current_dir().ok(),
             sel: None,
@@ -1361,6 +1364,20 @@ impl Desk {
             self.help = true;
             return;
         }
+
+        // Ctrl+Q twice quits, except in full-screen apps (micro, vim, htop),
+        // which get Ctrl+Q as usual; a shell has no use for it.
+        let ctrl_q = ctrl && !alt && matches!(k.code, KeyCode::Char('q' | 'Q'));
+        let armed = self.quit_armed.take();
+        if ctrl_q && !self.full_screen_app() {
+            if armed.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+                self.quit = true;
+            } else {
+                self.quit_armed = Some(Instant::now());
+                self.toast_for("Ctrl+Q again to quit tuidesk", Duration::from_secs(2));
+            }
+            return;
+        }
         if alt && self.alt_key(&k) {
             return;
         }
@@ -1387,10 +1404,21 @@ impl Desk {
             // empty desktop: typing starts a search
             None => match k.code {
                 KeyCode::Char(ch) if !ctrl && !alt && ch != ' ' => self.open_menu(&ch.to_string()),
-                KeyCode::Char('q') if ctrl => self.quit = true,
                 _ => self.open_menu(""),
             },
         }
+    }
+
+    /// Whether the focused app has the whole screen (an editor, a pager, htop).
+    fn full_screen_app(&self) -> bool {
+        self.focused().is_some_and(|i| {
+            self.wins[i]
+                .parser
+                .lock()
+                .unwrap()
+                .screen()
+                .alternate_screen()
+        })
     }
 
     /// Send a key to the focused app, back at the bottom of its output.
@@ -2781,7 +2809,10 @@ impl Desk {
             ("Alt+Shift+T", "New tab"),
             ("Alt+1…9 · Alt+[ ]", "Go to tab"),
             ("Alt+Shift+D", "Desktop mode"),
-            ("Alt+Q · exit last shell", "Quit tuidesk"),
+            (
+                "Ctrl+Q twice · Alt+Q",
+                "Quit tuidesk (or exit the last shell)",
+            ),
             ("", ""),
             ("Wheel · Shift+PgUp/PgDn", "Scroll back through output"),
             ("Drag in a pane", "Select and copy text"),
@@ -2802,7 +2833,10 @@ impl Desk {
             ("Alt+Shift+D", "Tiling mode: splits, layouts, tabs"),
             ("Alt+Arrows", "Move window"),
             ("Alt+Shift+Arrows", "Resize window"),
-            ("Alt+Q · exit last shell", "Quit tuidesk"),
+            (
+                "Ctrl+Q twice · Alt+Q",
+                "Quit tuidesk (or exit the last shell)",
+            ),
             ("", ""),
             ("Wheel · Shift+PgUp/PgDn", "Scroll back through output"),
             ("Drag in a window", "Select and copy text"),
