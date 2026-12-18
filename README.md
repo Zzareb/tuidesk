@@ -236,7 +236,7 @@ settings.conf.
 | `Alt+Shift+T` | New tab |
 | `Alt+1`…`9`, `Alt+[` `Alt+]` | Go to tab |
 | `Alt+Shift+D` | Desktop mode |
-| `Alt+Q` (or `Ctrl+G` `Q`) | Quit |
+| `Alt+Q` (or `Ctrl+G` `Q`), or `exit` in the last shell | Quit |
 
 Drag a border to resize, double-click a title to zoom, and use the title's
 buttons to split, zoom or close.
@@ -258,7 +258,7 @@ buttons to split, zoom or close.
 | `Alt+Arrows` | Move window |
 | `Alt+Shift+Arrows` | Resize window |
 | `Alt+Shift+D` | Tiling mode |
-| `Alt+Q` (or `Ctrl+G` `Q`) | Quit |
+| `Alt+Q` (or `Ctrl+G` `Q`), or `exit` in the last shell | Quit |
 
 ### In every mode
 

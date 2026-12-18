@@ -811,6 +811,10 @@ impl Desk {
         self.wins
             .retain_mut(|w| !matches!(w.child.try_wait(), Ok(Some(_))));
         let mut changed = before != self.wins.len();
+        // `exit` in the last shell leaves tuidesk too, as in tmux
+        if before > 0 && self.wins.is_empty() {
+            self.quit = true;
+        }
         let focus = self.focused().map(|i| self.wins[i].id);
         let mut rang = None;
         for w in &self.wins {
@@ -2777,7 +2781,7 @@ impl Desk {
             ("Alt+Shift+T", "New tab"),
             ("Alt+1…9 · Alt+[ ]", "Go to tab"),
             ("Alt+Shift+D", "Desktop mode"),
-            ("Alt+Q", "Quit tuidesk"),
+            ("Alt+Q · exit last shell", "Quit tuidesk"),
             ("", ""),
             ("Wheel · Shift+PgUp/PgDn", "Scroll back through output"),
             ("Drag in a pane", "Select and copy text"),
@@ -2798,7 +2802,7 @@ impl Desk {
             ("Alt+Shift+D", "Tiling mode: splits, layouts, tabs"),
             ("Alt+Arrows", "Move window"),
             ("Alt+Shift+Arrows", "Resize window"),
-            ("Alt+Q", "Quit tuidesk"),
+            ("Alt+Q · exit last shell", "Quit tuidesk"),
             ("", ""),
             ("Wheel · Shift+PgUp/PgDn", "Scroll back through output"),
             ("Drag in a window", "Select and copy text"),
