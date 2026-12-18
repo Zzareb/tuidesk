@@ -68,10 +68,43 @@ JetBrains Mono Nerd Font built in.
 
 ## Install
 
+### Install script
+
+On Linux or macOS (x86_64 or Arm):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Zzareb/tuidesk/main/install.sh | bash
+```
+
+It downloads the binary for your machine from the latest release, checks its
+SHA-256 (and its build attestation when `gh` is signed in), and installs it to
+`~/.local/bin`. Run it again to update. Without a matching build it compiles
+from source with cargo.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Zzareb/tuidesk/main/install.sh | TUIDESK_VERSION=v1.0.3 bash   # a given release
+curl -fsSL https://raw.githubusercontent.com/Zzareb/tuidesk/main/install.sh | TUIDESK_BIN_DIR=/usr/local/bin bash  # elsewhere
+curl -fsSL https://raw.githubusercontent.com/Zzareb/tuidesk/main/install.sh | bash -s -- --from-source  # build with cargo
+```
+
+### Homebrew
+
+On macOS or Linux:
+
+```bash
+brew tap zzareb/tuidesk https://github.com/Zzareb/tuidesk
+```
+
+```bash
+brew install tuidesk
+```
+
+`brew upgrade tuidesk` picks up new releases.
+
 ### Download
 
-[Releases](https://github.com/Zzareb/tuidesk/releases/latest) have ready-made
-binaries with micro and fzf built in:
+To do it by hand: [releases](https://github.com/Zzareb/tuidesk/releases/latest)
+have ready-made binaries with micro and fzf built in:
 
 | System | File |
 |---|---|
@@ -333,8 +366,12 @@ git tag v0.2.0 && git push origin v0.2.0
 `.github/workflows/release.yml` checks that the tag matches `Cargo.toml`,
 builds the four binaries above, smoke-tests them, and publishes a GitHub
 release with the archives, `SHA256SUMS` and generated release notes. A tag
-with a hyphen, such as `v0.2.0-rc.1`, becomes a pre-release. You can also
-re-run it for an existing tag from the Actions tab.
+with a hyphen, such as `v0.2.0-rc.1`, becomes a pre-release. Each archive
+gets a signed build attestation. For a full release the workflow then rewrites
+`Formula/tuidesk.rb` with `scripts/homebrew-formula.sh` and commits it to
+`main`, so `brew upgrade` sees the new version; pull before your next push. You
+can also re-run it for an existing tag from the Actions tab (an older tag
+leaves the formula alone).
 
 ## Licence
 

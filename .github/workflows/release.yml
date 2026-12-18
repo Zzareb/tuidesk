@@ -2,6 +2,8 @@ name: Release
 
 # Push a tag like v0.2.0 (matching the version in Cargo.toml) to build
 # binaries for Linux and macOS and publish them as a GitHub release.
+# install.sh downloads them from there, and Formula/tuidesk.rb on main is
+# updated to point at them (for Homebrew).
 on:
   push:
     tags: ["v*"]
@@ -96,7 +98,15 @@ jobs:
     name: Publish release
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -104,6 +114,12 @@ jobs:
 
       - name: Checksums
         run: cd dist && cat *.sha256 > SHA256SUMS && cat SHA256SUMS
+
+      # Signed build provenance, checked by install.sh when gh is signed in:
+      # gh attestation verify tuidesk-<tag>-<target>.tar.gz --repo Zzareb/tuidesk
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.tar.gz
 
       - uses: softprops/action-gh-release@v3
         with:
@@ -114,3 +130,20 @@ jobs:
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS
+
+      # brew tap zzareb/tuidesk https://github.com/Zzareb/tuidesk && brew install tuidesk
+      # reads Formula/tuidesk.rb on main. Pre-releases (v1.2.0-rc1) leave it alone.
+      - name: Update the Homebrew formula
+        if: ${{ !contains(env.TAG, '-') }}
+        run: |
+          # a rebuild of an older tag must not roll the formula back
+          current=$(sed -n 's/^  version "\(.*\)"/\1/p' Formula/tuidesk.rb 2>/dev/null || true)
+          if [ -n "$current" ] && [ "$(printf '%s\n%s\n' "$current" "${TAG#v}" | sort -V | tail -n1)" != "${TAG#v}" ]; then
+            echo "Formula is at $current, newer than $TAG; leaving it"; exit 0
+          fi
+          scripts/homebrew-formula.sh "${TAG#v}" dist/SHA256SUMS > Formula/tuidesk.rb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/tuidesk.rb
+          git diff --cached --quiet || { git commit -m "Homebrew formula for $TAG" && git push origin HEAD:main; } \
+            || echo "::warning::could not push Formula/tuidesk.rb to main (branch protection?)"
