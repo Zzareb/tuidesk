@@ -402,7 +402,40 @@ impl Win {
 }
 
 impl Drop for Win {
+    /// Close the window the way a terminal does: hang up its programs, so
+    /// shells save their history and exit. Nothing here may block, or
+    /// quitting tuidesk could hang.
     fn drop(&mut self) {
+        if let Ok(Some(_)) = self.child.try_wait() {
+            return;
+        }
+        let shell = self.child.process_id().map(|p| p as libc::pid_t);
+        let foreground = self.master.process_group_leader();
+        for group in [foreground, shell].into_iter().flatten().filter(|&p| p > 0) {
+            // SAFETY: plain signal sends to processes this window started
+            unsafe {
+                libc::kill(-group, libc::SIGHUP);
+                libc::kill(group, libc::SIGHUP);
+            }
+        }
+        // portable-pty writes an EOF to the pty when its writer is dropped;
+        // never wait on that.
+        if let Some(fd) = self.master.as_raw_fd() {
+            // SAFETY: fcntl on a file descriptor this window owns
+            unsafe {
+                let flags = libc::fcntl(fd, libc::F_GETFL);
+                if flags >= 0 {
+                    libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+                }
+            }
+        }
+        // give the programs a moment to go; then make sure
+        for _ in 0..20 {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let _ = self.child.kill();
         let _ = self.child.try_wait();
     }

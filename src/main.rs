@@ -3176,6 +3176,8 @@ fn run(term: &mut DefaultTerminal, note: Option<String>) -> io::Result<()> {
             }
         }
     }
+    // Hang up every window before the screen is restored.
+    drop(desk);
     Ok(())
 }
 
@@ -3216,7 +3218,13 @@ fn main() -> io::Result<()> {
     );
     execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste)?;
     ratatui::restore();
-    res
+    // Leave now: the windows were hung up already, and the threads reading
+    // their output need not be waited for.
+    if let Err(e) = res {
+        eprintln!("tuidesk: {e}");
+        std::process::exit(1);
+    }
+    std::process::exit(0)
 }
 
 #[cfg(test)]
