@@ -281,20 +281,23 @@ impl Win {
     /// The folder this window's app is working in: the foreground process's
     /// (say, an editor started after a `cd`), else the shell's.
     pub fn cwd(&self) -> Option<PathBuf> {
-        let foreground = self
-            .master
-            .process_group_leader()
-            .and_then(|p| u32::try_from(p).ok());
+        let foreground = self.foreground().and_then(|p| u32::try_from(p).ok());
         [foreground, self.child.process_id()]
             .into_iter()
             .flatten()
             .find_map(process_cwd)
     }
 
+    /// The terminal's foreground process group: the shell at its prompt, or
+    /// the program it is running.
+    fn foreground(&self) -> Option<libc::pid_t> {
+        foreground_group(&*self.master, self.child.process_id())
+    }
+
     /// Whether the shell itself is in the foreground (at its prompt), not a
     /// program it started.
     pub fn at_shell(&self) -> bool {
-        match (self.master.process_group_leader(), self.child.process_id()) {
+        match (self.foreground(), self.child.process_id()) {
             (Some(fg), Some(shell)) => u32::try_from(fg).is_ok_and(|fg| fg == shell),
             _ => false,
         }
@@ -425,7 +428,7 @@ impl Drop for Win {
             return;
         }
         let shell = self.child.process_id().map(|p| p as libc::pid_t);
-        let foreground = self.master.process_group_leader();
+        let foreground = self.foreground();
         for group in [foreground, shell].into_iter().flatten().filter(|&p| p > 0) {
             // SAFETY: plain signal sends to processes this window started
             unsafe {
@@ -591,6 +594,37 @@ pub fn mouse_bytes(
     })
 }
 
+/// Linux answers tcgetpgrp on the pty's master side.
+#[cfg(not(target_os = "macos"))]
+fn foreground_group(master: &dyn MasterPty, _shell: Option<u32>) -> Option<libc::pid_t> {
+    master.process_group_leader()
+}
+
+/// macOS answers tcgetpgrp only on the caller's own controlling terminal,
+/// which a pane's pty is not, so ask the kernel which group holds the
+/// shell's terminal.
+#[cfg(target_os = "macos")]
+fn foreground_group(master: &dyn MasterPty, shell: Option<u32>) -> Option<libc::pid_t> {
+    let from_shell = shell.and_then(|pid| {
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: the buffer is a zeroed proc_bsdinfo of exactly `size` bytes
+        let got = unsafe {
+            libc::proc_pidinfo(
+                pid as libc::c_int,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&mut info as *mut libc::proc_bsdinfo).cast(),
+                size,
+            )
+        };
+        (got == size)
+            .then_some(info.e_tpgid as libc::pid_t)
+            .filter(|&g| g > 0)
+    });
+    from_shell.or_else(|| master.process_group_leader())
+}
+
 #[cfg(target_os = "linux")]
 fn process_cwd(pid: u32) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/{pid}/cwd"))
@@ -654,6 +688,32 @@ mod tests {
         }
         let _ = w.child.kill();
         assert_eq!(seen.map(|p| p.canonicalize().unwrap()), Some(dir));
+    }
+
+    /// `:q` and `:qa` only count at the shell's prompt, so this has to
+    /// tell the shell from a program it runs, on Linux and on macOS.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn knows_when_the_shell_is_at_its_prompt() {
+        let app = AppEntry {
+            name: "sh".into(),
+            glyph: ">".into(),
+            nerd: ">".into(),
+            cmd: vec!["sh".into(), "-i".into()],
+        };
+        let (tx, _rx) = mpsc::channel();
+        let mut w = Win::spawn(&app, Rect::new(0, 0, 60, 10), 1, tx, None).unwrap();
+        let wait = |w: &Win, want: bool| {
+            (0..150).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                w.at_shell() == want
+            })
+        };
+        assert!(wait(&w, true), "shell at its prompt");
+        w.send(b"sleep 3\n");
+        assert!(wait(&w, false), "sleep in the foreground");
+        assert!(wait(&w, true), "back at the prompt");
+        let _ = w.child.kill();
     }
 
     #[test]
